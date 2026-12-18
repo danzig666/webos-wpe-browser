@@ -24,9 +24,9 @@ Differences from the brief found while setting up:
 - **`docker/run.sh` had the upstream author's path hard-coded** as `/src`; it now mounts this checkout.
 - **No bootstrap existed** for the toolchain and the Buildroot checkout: `tools/bootstrap-engine.sh` does it.
 - **No CI workflows** exist upstream.
-- **The engine stage folder**: the JIT build stages to `build/engine-stage-jit/engine`, while
-  `browser/CMakeLists.txt` defaults to `build/engine-stage/engine`. Pass `-DWPEB_ENGINE_STAGE=...` (see below) or
-  the IPK is built without an engine and without an error.
+- **The engine stage folder**: the JIT build stages to `build/engine-stage-jit/engine`, while upstream's
+  `browser/CMakeLists.txt` only looked in `build/engine-stage/engine` and packaged an IPK without an engine and
+  without an error. Fixed: the JIT stage is preferred, and `tools/swifttv/package.sh` fails without an engine.
 
 ## Where things are (this PC)
 
@@ -38,7 +38,7 @@ Differences from the brief found while setting up:
 | Engine build root | `~/webos-browser-build` (toolchain, Buildroot, WebKit; tens of GB) |
 | Results kept out of Git | `~/swifttv-results/` |
 | Docker | Docker 26.1 inside WSL Debian; image `webos-browser-build:1` |
-| webOS NDK | inside the existing image `vplayer-build:2` at `/opt/arm-webos-linux-gnueabi_sdk-buildroot` (not yet copied out) |
+| webOS NDK | `~/webos-ndk/arm-webos-linux-gnueabi_sdk-buildroot` (copied from the existing image `vplayer-build:2`) |
 
 Sync and test (from Windows, Git Bash or PowerShell):
 
@@ -70,32 +70,73 @@ Device identifiers and the address stay out of Git.
 | Phase | State | Tested on |
 |---|---|---|
 | Fork, baseline host build (5/5 upstream tests) | done | host |
-| Engine bootstrap script, `docker/run.sh` fix | done; first engine build **running** (started 2026-12-18 evening) | - |
+| Engine bootstrap script, `docker/run.sh` fix | done; first engine build **running** (restarted 2026-12-18 ~22:00 without LLVM) | - |
 | P1 send queue (`browser/send_queue.*`), flag `send_queue` | done | host: unit, real stalled socket, fake-engine stall/hang/death |
-| Feature flags (`browser/flags.*`), own app id | done | host |
+| P2 scroll target cache (`engine/src/scroll_script.h`), flags `scroll_cache`, `scroll_raf` | done | host: headless Chromium, 13 fixtures. Engine build pending |
+| P3 tab policy (`browser/tab_policy.*`), flag `adaptive_tabs`; IPC 13 (`WPE_ENGINE_TAB_STATE`) | done | host: unit. Engine side syntax-checked only |
+| P4 chrome refresh batching, icon debounce, engine wake (`socket_watcher.*`), flags `dirty_chrome`, `engine_wake` | done | host: unit + selftest through the real callbacks |
+| P5 speed presets and site versions (`browser/site_modes.*`, Settings > Speed) | done | host: unit. Engine side syntax-checked only; the Settings rows were never seen on a screen |
+| P6 render modes, flag `render` | plumbing and logging done; **unproven** (needs the TV) | builds |
+| P7 C3-specific compilation | not started (last by the brief; needs on-TV numbers first) | - |
+| Widevine off by default, flag `eme` | done | host: `ocdm_disabled_by_default` |
+| Diagnostics: overlay, `perf` log line (`browser/perf_stats.*`), flags `overlay`, `perf_log` | done | host: unit, one offscreen run |
+| Packaging: `tools/swifttv/package.sh`, `verify-ipk.py` | done; UI-only IPK built and verified | host |
+| Benchmark kit: `tools/perf-bench/run.sh`, `ab.sh`, `report.py`, `fixtures/` | done | dry run and synthetic records only |
+| Docs: `docs/swifttv.md` (flag table, build, install, rollback), `docs/swifttv-report.md` | done | - |
 
-Host test numbers (WSL, debug build): 6900 input events into a stalled socket in 2 ms with the queue; the same
-burst through upstream's send path blocked the caller for 575 ms (the whole 500 ms stall). These are host numbers,
-not TV measurements.
+Host numbers (WSL, debug build; **not** TV measurements): 6900 input events into a stalled socket in 2 ms with
+the queue, where upstream's path blocked for the whole 500 ms stall; 30 container searches per held key -> 1;
+302 tab-row rebuilds for a loading page's events -> 6.
+
+Known, not ours: `e2e.wpebrowser.starts_and_quits` fails under LeakSanitizer (2936 bytes) on the untouched base
+commit too (`~/swifttv-results/baseline-host/asan.log`).
 
 ## Commands
 
 ```sh
-# Engine (first time; hours): in WSL, from ~/SwiftTV
-docker build -t webos-browser-build:1 docker/
-setsid nohup bash tools/bootstrap-engine.sh start >/dev/null 2>&1 &
-bash tools/bootstrap-engine.sh status         # also ~/webos-browser-build/br-jit.log, br-jit.status ("exit=0" = done)
+# Everything that needs no TV (in WSL, from ~/SwiftTV after the rsync above)
+bash tools/swifttv/test-host.sh
+node tools/swifttv/scroll-test/run.mjs          # on Windows, where node and Chrome are (WSL has no node)
 
-# Host build and tests
-(cd browser && ./build.sh)
+# Engine: status, and what to do when it finishes
+bash tools/bootstrap-engine.sh status           # ~/webos-browser-build/br-jit.status: "exit=0" = staged
+#   restart after an interruption (keeps what is built):
+WPEB_NO_LLVM=1 setsid nohup bash tools/bootstrap-engine.sh start >/dev/null 2>&1 &
+#   if the log ends in an error about legal-info after WebKit compiled:
+docker/run.sh 'make -C /build/buildroot O=/build/br-out BR2_EXTERNAL=/src/buildroot-external WPEB_SOFTFP_JIT=y legal-info'
+docker/run.sh 'OUT=/src/build/engine-stage-jit/engine ENGINE_BUILD=/build/engine-build sh /src/tools/stage-engine.sh'
+
+# Package (fails without a staged engine; --ui-only for the UI alone)
+bash tools/swifttv/package.sh
 ```
+
+The webOS NDK was copied out of the `vplayer-build:2` image to `~/webos-ndk/arm-webos-linux-gnueabi_sdk-buildroot`
+(1.2 GB) and relocated; the kit finds it there.
 
 ## Blocked or waiting
 
-- **Engine build**: running. Until it finishes there is no IPK with SwiftTV's engine changes.
-- **TV runs** (install, launch, benchmarks): need the user's go-ahead; nothing was installed or started on the TV.
-- **Push to the fork / CI**: waiting for the user's go-ahead.
+- **Engine build**: running in the container `webos-wpe-softfp-jit-build`. Until it finishes there is no complete
+  IPK. Its last step compiles `engine/src` for real for the first time: expect to fix a compile error or two there
+  (only a syntax check against Debian's WebKit 2.48 headers was possible so far). `engine/webos-backend`
+  (`tools/build-webos-backend.sh`, NDK) has not been built either; `stage-engine.sh` picks it up from
+  `build/webos-backend` when present, and direct presentation needs it.
+- **TV runs** (install, launch, benchmarks): need the owner's go-ahead. Nothing was installed or started on the TV;
+  only read-only inspection was done.
+- **Push to the fork / CI**: waiting for the owner's go-ahead. `origin` is set; nothing was pushed.
+- **First install risk**: the kit writes `Installed-Size` in KiB. If the TV refuses the package with -5
+  ("ipk verified failed"), repack with the size in bytes.
 
 ## Next action
 
-P2 (scroll-container cache in `engine/src/main.cpp`), then P3 (tab policy), P4, bench runner, P5-P7.
+1. When the engine build ends: fix what the wrapper compile reports, build `engine/webos-backend`, restage,
+   `bash tools/swifttv/package.sh`.
+2. With the go-ahead: install, first launch with `{"swiftFlags":"overlay=1"}`, check Home, a page, the Settings >
+   Speed rows, a video; then `tools/perf-bench/ab.sh 10` and the report.
+3. From the numbers: tune P3 thresholds for a 2 GB TV with ~490 MB available, decide on `scroll_raf`, test P6
+   (`render=performance` with `fixtures/corners.html`), then P7.
+
+## Tidy-up owed on this PC (when the work is done)
+
+`~/SwiftTV-base` (git worktree of the baseline), `~/swifttv-results`, `~/webos-ndk` (a copy; the original stays in
+the `vplayer-build:2` image), `~/webos-browser-build` (tens of GB; needed for every engine rebuild), the Debian
+packages `rsync` and `libwpewebkit-2.0-dev` installed in WSL for syncing and the syntax check.
