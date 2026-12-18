@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- Changes the title ?hz= times a second and adds/removes <meta> and (every 2 s) the icon <link> for ?s= seconds:
+     what a chatty single-page app does to the browser's chrome. The interesting numbers are the UI process's CPU
+     and its refresh counters in the app's "perf" log line while this runs. -->
+<html><head><meta charset="utf-8"><title>churn 0</title><link rel="icon" type="image/png" href="icon-a.png"></head>
+<body style="font:30px sans-serif;margin:60px"><p id="p">head churn</p><script src="bench.js"></script><script>
+addEventListener('load', function () {
+    bench.ready();
+    var hz = bench.num('hz', 20), secs = bench.num('s', 10), i = 0, start = performance.now();
+    var t = setInterval(function () {
+        i++;
+        document.title = 'churn ' + i;
+        var m = document.createElement('meta'); m.name = 'x'; m.content = String(i); document.head.appendChild(m);
+        if (i % 2 === 0 && document.head.querySelector('meta[name=x]')) document.head.querySelector('meta[name=x]').remove();
+        if (i % (hz * 2) === 0) document.head.querySelector('link[rel=icon]').href = (i / hz) % 4 ? 'icon-a.png' : 'icon-b.png';
+        document.getElementById('p').textContent = 'head churn ' + i;
+        if (performance.now() - start > secs * 1000) { clearInterval(t); bench.log('changes=' + i + ' hz=' + hz); bench.end(); }
+    }, 1000 / hz);
+});
+</script></body></html>

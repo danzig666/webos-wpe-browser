@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- A long article page that scrolls itself: requestAnimationFrame intervals while scrolling ?px= per frame for ?s=
+     seconds. Main-thread callback pacing, not compositor presentation and not remote-key latency. -->
+<html><head><meta charset="utf-8"><title>Long page</title>
+<style>body{margin:0;font:26px/1.5 sans-serif;background:#fafafa;color:#222}article{max-width:1100px;margin:0 auto;padding:20px 40px}
+.card{display:flex;gap:24px;margin:18px 0;padding:18px;background:#fff;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.thumb{flex:0 0 220px;height:140px;border-radius:10px;background:linear-gradient(135deg,hsl(var(--h),70%,55%),hsl(calc(var(--h) + 60),70%,40%))}
+h2{margin:0 0 8px;font-size:30px}</style></head>
+<body><article id="a"></article><script src="bench.js"></script><script>
+var words = 'the quick brown wren sings a loud and complex song from low dense cover in the old world forest'.split(' '), html = '';
+for (var i = 0; i < bench.num('items', 400); i++) {
+    var t = ''; for (var j = 0; j < 60; j++) t += words[(i * 7 + j * 3) % words.length] + ' ';
+    html += '<div class="card"><div class="thumb" style="--h:' + (i * 37 % 360) + '"></div><div><h2>Item ' + i + '</h2><p>' + t + '</p></div></div>';
+}
+document.getElementById('a').innerHTML = html;
+addEventListener('load', function () {
+    setTimeout(function () {
+        bench.ready();
+        var px = bench.num('px', 12);
+        bench.rafIntervals(bench.num('s', 6) * 1000, function () { scrollBy(0, px); }, function (iv) {
+            bench.log('scroll px=' + px + ' ' + bench.stats(iv));
+            bench.end();
+        });
+    }, 2000);
+});
+</script></body></html>

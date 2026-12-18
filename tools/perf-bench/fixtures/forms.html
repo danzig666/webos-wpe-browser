@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- Form controls for keyboard, focus and "unsaved input" tests: text, password, textarea, select, checkbox,
+     contenteditable, file. Only counts of events are reported, never what was typed. With text in a field this tab
+     must not be discarded by the tab policy; after Submit (which does not navigate) it may be. -->
+<html><head><meta charset="utf-8"><title>Forms</title><style>body{font:26px sans-serif;margin:50px}input,textarea,select{font:inherit;margin:8px 0;padding:8px;width:600px;display:block}
+[contenteditable]{border:2px solid #89a;padding:10px;width:600px;min-height:60px}</style></head>
+<body><form id="f"><input id="t" placeholder="text"><input id="pw" type="password" placeholder="password"><textarea id="ta" placeholder="textarea"></textarea>
+<select id="s"><option>one</option><option>two</option><option>three</option></select><label><input type="checkbox" style="width:auto;display:inline"> a checkbox</label>
+<input type="file" id="file"><button>Submit</button></form><div id="ce" contenteditable="true"></div>
+<script src="bench.js"></script><script>
+var c = {focus: 0, input: 0, change: 0, submit: 0};
+addEventListener('focusin', function () { c.focus++; }); addEventListener('input', function () { c.input++; }, true); addEventListener('change', function () { c.change++; }, true);
+document.getElementById('f').addEventListener('submit', function (e) { e.preventDefault(); c.submit++; e.target.reset(); });
+setInterval(function () { bench.log('focus=' + c.focus + ' input=' + c.input + ' change=' + c.change + ' submit=' + c.submit); }, 5000);
+addEventListener('load', function () { bench.ready(); });
+</script></body></html>

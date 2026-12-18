@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- A tab that holds memory: ?mb= megabytes of touched typed arrays plus ?nodes= DOM nodes, for multi-tab and
+     discard tests (open it in 1, 2, 4, 8 tabs). ?id= names the tab in the report. It also counts how often it was
+     loaded in this session (sessionStorage), which shows a discard-and-reload. -->
+<html><head><meta charset="utf-8"><title>Tab pressure</title></head>
+<body style="font:28px sans-serif;margin:60px"><p id="p"></p><div id="d"></div><script src="bench.js"></script><script>
+var mb = bench.num('mb', 64), keep = [], loads = +(sessionStorage.getItem('loads') || 0) + 1;
+sessionStorage.setItem('loads', loads);
+for (var i = 0; i < mb; i++) { var a = new Uint8Array(1048576); for (var j = 0; j < a.length; j += 4096) a[j] = j & 255; keep.push(a); }
+var h = ''; for (var k = 0; k < bench.num('nodes', 2000); k++) h += '<span>' + k + ' </span>';
+document.getElementById('d').innerHTML = h;
+document.getElementById('p').textContent = 'tab ' + (bench.q.get('id') || '?') + ': holding ' + mb + ' MB, load #' + loads;
+document.title = 'Pressure ' + (bench.q.get('id') || '');
+addEventListener('load', function () { bench.log('id=' + (bench.q.get('id') || '?') + ' mb=' + mb + ' loads=' + loads); bench.ready(); });
+</script></body></html>

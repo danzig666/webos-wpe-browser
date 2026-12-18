@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- Popups and opener chains (sign-in windows): the button opens popup-child.html, which posts a message back and
+     can close itself. Neither tab may be discarded while both are open. ?auto=1 tries to open without a click
+     (normally blocked, which is logged). -->
+<html><head><meta charset="utf-8"><title>Popup opener</title></head>
+<body style="font:28px sans-serif;margin:60px"><button id="open" autofocus>Open the popup</button><p id="log"></p>
+<script src="bench.js"></script><script>
+var opened = 0, messages = 0;
+function open1() { var w = window.open('popup-child.html?n=' + (++opened), '_blank'); bench.log('open ' + (w ? 'ok' : 'blocked') + ' n=' + opened); }
+document.getElementById('open').onclick = open1;
+addEventListener('message', function (e) { messages++; document.getElementById('log').textContent = 'messages from popups: ' + messages; bench.log('message n=' + messages + ' data=' + String(e.data).slice(0, 20)); });
+addEventListener('load', function () { bench.ready(); if (bench.num('auto', 0)) open1(); });
+</script></body></html>

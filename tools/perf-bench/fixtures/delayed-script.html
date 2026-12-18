@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- A page whose scripts keep the main thread busy after load: ?tasks= long tasks of ?ms= each, ?gap= apart. "ready"
+     is logged when the last one is done (the interaction-ready mark for this page). Use it to press keys and move
+     the pointer while the page is busy: input must stay queued and ordered, and the UI must not freeze. Every input
+     event the page receives is counted and reported with its delay from the event's own timestamp. -->
+<html><head><meta charset="utf-8"><title>Delayed scripts</title></head>
+<body style="font:28px sans-serif;margin:60px"><p id="p">busy…</p><a href="#a">a link</a> <button id="b">a button</button>
+<script src="bench.js"></script><script>
+var lag = [], counts = {keydown: 0, keyup: 0, pointermove: 0, pointerdown: 0, pointerup: 0, click: 0, wheel: 0};
+Object.keys(counts).forEach(function (type) { addEventListener(type, function (e) { counts[type]++; lag.push(performance.now() - e.timeStamp); }, true); });
+function burn(ms) { var end = performance.now() + ms, x = 0; while (performance.now() < end) x += Math.sqrt(x + 1); return x; }
+addEventListener('load', function () {
+    var tasks = bench.num('tasks', 6), ms = bench.num('ms', 400), gap = bench.num('gap', 50), i = 0;
+    (function next() {
+        if (i++ < tasks) { burn(ms); setTimeout(next, gap); return; }
+        document.getElementById('p').textContent = 'ready';
+        bench.ready();
+        setTimeout(function () {
+            bench.log('input ' + JSON.stringify(counts).replace(/[{}"]/g, '').replace(/,/g, ' ').replace(/:/g, '=') + ' dispatch-lag(page clock) ' + bench.stats(lag));
+            bench.end();
+        }, bench.num('after', 3000));
+    })();
+});
+</script></body></html>

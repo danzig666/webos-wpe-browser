@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- A web-app layout: the document does not scroll, a full-screen container does, with a nested list inside. For
+     the arrow-key fallback (hold Down / Up with the remote): every key is timed to the first scroll event after
+     it. That is a page-side proxy for "key to scroll" (JavaScript clocks), not what the panel shows.
+     ?auto=1 also scrolls the container by itself for ?s= seconds and reports callback intervals. -->
+<html><head><meta charset="utf-8"><title>Nested scrolling</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;font:26px/1.5 sans-serif}#app{position:fixed;inset:0;overflow-y:auto;background:#f4f6f8}
+#list{height:360px;overflow-y:auto;margin:30px;background:#fff;border:2px solid #89a}.row{padding:14px 24px;border-bottom:1px solid #dde}
+.block{height:300px;margin:30px;border-radius:14px;background:linear-gradient(135deg,#6ac,#369)}</style></head>
+<body><div id="app"><div id="list"></div><div id="blocks"></div></div><script src="bench.js"></script><script>
+var list = '', blocks = '';
+for (var i = 0; i < 60; i++) list += '<div class="row"><a href="#r' + i + '">Row ' + i + '</a></div>';
+for (var j = 0; j < 80; j++) blocks += '<div class="block"></div>';
+document.getElementById('list').innerHTML = list; document.getElementById('blocks').innerHTML = blocks;
+var app = document.getElementById('app'), keyAt = 0, delays = [], keys = 0;
+addEventListener('keydown', function (e) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { keys++; if (!keyAt) keyAt = performance.now(); } }, true);
+addEventListener('scroll', function () { if (keyAt) { delays.push(performance.now() - keyAt); keyAt = 0; } }, true);
+setInterval(function () { if (keys) { bench.log('keys=' + keys + ' key-to-scroll(page clock) ' + bench.stats(delays) + ' top=' + Math.round(app.scrollTop)); keys = 0; delays = []; } }, 5000);
+addEventListener('load', function () {
+    bench.ready();
+    if (!bench.num('auto', 0)) return;
+    setTimeout(function () {
+        bench.rafIntervals(bench.num('s', 6) * 1000, function () { app.scrollBy(0, bench.num('px', 12)); }, function (iv) {
+            bench.log('scroll container ' + bench.stats(iv)); bench.end();
+        });
+    }, 1500);
+});
+</script></body></html>

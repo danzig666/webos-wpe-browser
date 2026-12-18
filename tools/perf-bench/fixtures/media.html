@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Clear (non-DRM) video: ?src= a file next to this page (default clip.mp4; make clips with
+     tools/media-tests/generate.sh and push one as clip.mp4). Reports time to the first picture, the stream's size,
+     dropped frames while playing, and how long a seek takes to show a picture again. Whether LG's hardware decoder
+     was used is in the app's log (media lines), not visible from the page. Autoplay starts muted. -->
+<html><head><meta charset="utf-8"><title>Media</title></head>
+<body style="margin:0;background:#000"><video id="v" muted playsinline controls style="width:100vw;height:100vh"></video>
+<script src="bench.js"></script><script>
+var v = document.getElementById('v'), t0 = performance.now(), first = 0;
+v.addEventListener('error', function () { bench.log('error code=' + (v.error ? v.error.code : '?') + ' (is ' + v.currentSrc.split('/').pop() + ' on the test server?)'); bench.end(); });
+v.addEventListener('loadedmetadata', function () { bench.log('metadata t=' + Math.round(performance.now() - t0) + ' size=' + v.videoWidth + 'x' + v.videoHeight + ' duration=' + v.duration.toFixed(1)); });
+v.addEventListener('playing', function () {
+    if (first) return;
+    first = performance.now() - t0; bench.log('first-picture t=' + Math.round(first)); bench.ready();
+    var secs = bench.num('s', 15);
+    setTimeout(function () {
+        var q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+        bench.log('played=' + v.currentTime.toFixed(1) + (q ? ' frames=' + q.totalVideoFrames + ' dropped=' + q.droppedVideoFrames : ' frames=unavailable'));
+        var s0 = performance.now();
+        v.addEventListener('seeked', function once() { v.removeEventListener('seeked', once); bench.log('seek-recovery t=' + Math.round(performance.now() - s0)); bench.end(); });
+        v.currentTime = Math.min(v.duration - 2, v.currentTime + 20) || 0;
+    }, secs * 1000);
+});
+v.src = bench.q.get('src') || 'clip.mp4';
+v.play().catch(function (e) { bench.log('play refused: ' + e.name); });
+</script></body></html>
