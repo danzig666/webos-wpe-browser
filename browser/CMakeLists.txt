@@ -19,13 +19,23 @@ include("${_kit}/cmake/WnkApp.cmake")
 
 # The WebKit engine (engine/ built with the glibc 2.28 toolchain, plus its bundled libraries) is staged by
 # tools/stage-engine.sh into a folder named "engine"; when it exists the ipk carries it next to the app.
-set(WPEB_ENGINE_STAGE "${CMAKE_CURRENT_SOURCE_DIR}/../build/engine-stage/engine" CACHE PATH "Staged engine folder")
+# SwiftTV: the softfp JIT build (tools/build-softfp-jit.sh, the one upstream ships) stages to engine-stage-jit; that
+# folder is preferred when it exists. -DSWIFTTV_REQUIRE_ENGINE=ON (tools/swifttv/package.sh) makes a package
+# without an engine an error instead of a quiet "engine not found" on the TV.
+set(_stage_default "${CMAKE_CURRENT_SOURCE_DIR}/../build/engine-stage/engine")
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../build/engine-stage-jit/engine/wpe-engine")
+    set(_stage_default "${CMAKE_CURRENT_SOURCE_DIR}/../build/engine-stage-jit/engine")
+endif ()
+set(WPEB_ENGINE_STAGE "${_stage_default}" CACHE PATH "Staged engine folder")
+option(SWIFTTV_REQUIRE_ENGINE "Fail the configuration when no staged engine is found" OFF)
 if (EXISTS "${WPEB_ENGINE_STAGE}/wpe-engine")
     set(WPEB_ENGINE_EXTRA_DIR "${WPEB_ENGINE_STAGE}")
     message(STATUS "wpebrowser: packaging the engine from ${WPEB_ENGINE_STAGE}")
+elseif (SWIFTTV_REQUIRE_ENGINE)
+    message(FATAL_ERROR "No staged engine at ${WPEB_ENGINE_STAGE} (tools/bootstrap-engine.sh, tools/stage-engine.sh)")
 else ()
     set(WPEB_ENGINE_EXTRA_DIR "")
-    message(STATUS "wpebrowser: no staged engine; the package will show 'engine not found'")
+    message(WARNING "wpebrowser: no staged engine at ${WPEB_ENGINE_STAGE}; the package will show 'engine not found'")
 endif ()
 
 # SwiftTV: one place for the app's id (also browser/build.sh and tools/stage-engine.sh, which take SWIFTTV_APPID
