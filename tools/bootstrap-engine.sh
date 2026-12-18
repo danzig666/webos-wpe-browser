@@ -5,6 +5,11 @@
 # and then runs the softfp JIT build. Local only: no device commands.
 #   bash tools/bootstrap-engine.sh start     detached container: toolchain -> Buildroot checkout -> WebKit -> stage
 #   bash tools/bootstrap-engine.sh status
+#   WPEB_NO_LLVM=1 bash tools/bootstrap-engine.sh start    the same without LLVM and Mesa's llvmpipe driver
+# The softfp engine draws with the TV's GPU and ships no Mesa (tools/stage-engine.sh); Mesa is in the tree only for
+# EGL/GLES headers and link targets, which its softpipe driver provides just as well. Leaving LLVM out saves two
+# LLVM builds (host and target, hours on four cores) and changes nothing in the default package. It does rule out
+# STAGE_MESA=1 (the software-rendering package): build with the full configuration for that.
 # Needs the image first: docker build -t webos-browser-build:1 docker/
 # Log: $WPE_BUILD_ROOT/br-jit.log, status: $WPE_BUILD_ROOT/br-jit.status (shared with build-softfp-jit.sh).
 set -euo pipefail
@@ -21,7 +26,7 @@ case "${1:-status}" in
     mkdir -p "$build_root"
     printf 'starting\n' > "$build_root/br-jit.status"
     docker run --detach --rm --name "$container" --user "$(id -u):$(id -g)" -e HOME=/build \
-      -e BUILDROOT_REV="$buildroot_rev" -e BUILDROOT_URL="$buildroot_url" \
+      -e BUILDROOT_REV="$buildroot_rev" -e BUILDROOT_URL="$buildroot_url" -e WPEB_NO_LLVM="${WPEB_NO_LLVM:-}" \
       -v "$project:/src" -v "$build_root:/build" -w /build webos-browser-build:1 \
       bash /src/tools/bootstrap-engine.sh inside ;;
   inside)
@@ -49,6 +54,12 @@ case "${1:-status}" in
       git -C /build/buildroot checkout --detach "$BUILDROOT_REV"
     fi
     echo "== buildroot $(git -C /build/buildroot rev-parse HEAD)"
+    if [ -n "${WPEB_NO_LLVM:-}" ]; then
+      grep -v -E '^BR2_PACKAGE_MESA3D_LLVM=|^BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_LLVMPIPE=' \
+        /src/buildroot-external/configs/webos_browser_defconfig > /build/webos_browser_nollvm_defconfig
+      export WPEB_DEFCONFIG=/build/webos_browser_nollvm_defconfig
+      echo "== configuration without LLVM: $WPEB_DEFCONFIG"
+    fi
     # From here on build-softfp-jit.sh writes the status and the log.
     trap - EXIT
     exec bash /src/tools/build-softfp-jit.sh inside ;;

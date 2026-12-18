@@ -15,7 +15,7 @@ case "${1:-status}" in
     if docker ps --format '{{.Names}}' | grep -qx "$container"; then echo "already running" >&2; exit 1; fi
     test -f "$project/buildroot-external/patches/wpewebkit/0004-jsc-arm-softfp-jit.patch"
     printf 'starting\n' > "$build_root/br-jit.status"
-    docker run --detach --rm --name "$container" --user "$(id -u):$(id -g)" -e HOME=/build \
+    docker run --detach --rm --name "$container" --user "$(id -u):$(id -g)" -e HOME=/build -e WPEB_DEFCONFIG \
       -v "$project:/src" -v "$build_root:/build" -w /build webos-browser-build:1 \
       bash /src/tools/build-softfp-jit.sh inside ;;
   inside)
@@ -24,7 +24,8 @@ case "${1:-status}" in
     echo "== $(date) start"
     mk() { make -C /build/buildroot O=/build/br-out BR2_EXTERNAL=/src/buildroot-external WPEB_SOFTFP_JIT=y BR2_JLEVEL=4 "$@"; }
     printf 'webkit\n' > /build/br-jit.status
-    mk webos_browser_defconfig
+    # SwiftTV: WPEB_DEFCONFIG=<file> uses another configuration (tools/bootstrap-engine.sh makes one without LLVM).
+    if [ -n "${WPEB_DEFCONFIG:-}" ]; then mk defconfig BR2_DEFCONFIG="$WPEB_DEFCONFIG"; else mk webos_browser_defconfig; fi
     # Fresh WebKit tree: patches 0001-0004 applied by Buildroot, CMake reconfigured with the JIT and -mthumb.
     mk wpewebkit-dirclean
     mk wpewebkit
