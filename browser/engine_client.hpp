@@ -5,6 +5,7 @@
 #pragma once
 
 #include "send_queue.hpp"
+#include "socket_watcher.hpp"
 #include "wpe_ipc.h"
 
 #include <cstdint>
@@ -131,6 +132,14 @@ class EngineClient {
     // SwiftTV (send_queue.hpp): messages wait in a bounded queue while the engine does not read, instead of
     // blocking the UI thread. Off = upstream's sleep-and-retry (flag send_queue=0). Set before start().
     void set_send_queue(bool on) { use_queue_ = on; }
+    // SwiftTV (socket_watcher.hpp): `wake` is called from another thread when the engine's socket has a message
+    // (or can take queued packets again), so an idle UI loop comes round at once instead of at its next 100 ms
+    // probe. It must only poke the loop. Unset = upstream's behaviour (flag engine_wake=0). Set before start().
+    void set_wake(std::function<void()> wake) {
+        use_watcher_ = static_cast<bool>(wake);
+        watcher_.set_wake(std::move(wake));
+    }
+    uint64_t engine_wakes() const { return watcher_.wakes(); }
     void set_send_limits(const SendQueue::Limits &limits) { queue_.set_limits(limits); }
     size_t send_backlog() const { return queue_.depth(); }
     const SendQueue::Stats &send_stats() const { return queue_.stats(); }
@@ -158,6 +167,8 @@ class EngineClient {
     uint64_t congested_since_ms_ = 0;
     int send_errno_ = 0;
     uint64_t legacy_sleeps_ = 0;
+    SocketWatcher watcher_;
+    bool use_watcher_ = false;
 };
 
 }  // namespace browser

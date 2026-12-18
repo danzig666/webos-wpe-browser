@@ -20,7 +20,7 @@ void Flags::apply(const std::string &spec, std::vector<std::string> *unknown) {
         const std::string item = spec.substr(start, end - start);
         if (item == "upstream") {
             // Wren's behaviour for everything that has a switch. `eme` is left as it is (see the header).
-            send_queue = scroll_cache = scroll_raf = adaptive_tabs = dirty_chrome = overlay = false;  // perf_log is a tool, kept
+            send_queue = scroll_cache = scroll_raf = adaptive_tabs = dirty_chrome = engine_wake = overlay = false;  // perf_log is a tool, kept
             render = "quality";
             continue;
         }
@@ -38,6 +38,7 @@ void Flags::apply(const std::string &spec, std::vector<std::string> *unknown) {
                   : name == "scroll_raf"    ? &scroll_raf
                   : name == "adaptive_tabs" ? &adaptive_tabs
                   : name == "dirty_chrome"  ? &dirty_chrome
+                  : name == "engine_wake"   ? &engine_wake
                   : name == "overlay"       ? &overlay
                   : name == "perf_log"      ? &perf_log
                   : name == "eme"           ? &eme
@@ -55,7 +56,7 @@ void Flags::apply(const std::string &spec, std::vector<std::string> *unknown) {
 std::string Flags::describe() const {
     auto b = [](bool v) { return v ? "1" : "0"; };
     return std::string("send_queue=") + b(send_queue) + " scroll_cache=" + b(scroll_cache) + " scroll_raf=" +
-           b(scroll_raf) + " adaptive_tabs=" + b(adaptive_tabs) + " dirty_chrome=" + b(dirty_chrome) + " overlay=" +
+           b(scroll_raf) + " adaptive_tabs=" + b(adaptive_tabs) + " dirty_chrome=" + b(dirty_chrome) + " engine_wake=" + b(engine_wake) + " overlay=" +
            b(overlay) + " perf_log=" + b(perf_log) + " eme=" + b(eme) + " render=" + render;
 }
 

@@ -23,6 +23,7 @@ struct Flags {
     bool scroll_raf = false;    // P2: frame-based settle check instead of the 120 ms timer (experimental)
     bool adaptive_tabs = true;  // P3: live-view budget from MemAvailable (0: upstream's fixed 4)
     bool dirty_chrome = true;   // P4: batched, change-driven toolbar refresh (0: rebuild on every event)
+    bool engine_wake = true;    // P4: wake the idle UI loop when the engine's socket has news (0: next 100 ms probe)
     bool overlay = false;       // diagnostics overlay (frame times, memory, CPU, tabs, input backlog)
     bool perf_log = false;      // the same numbers as a "perf ..." log line every 2 s (tools/perf-bench reads it)
     bool eme = false;           // Widevine/EME. Off by default in SwiftTV; no CDM is touched while off

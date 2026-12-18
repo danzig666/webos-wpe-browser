@@ -253,6 +253,10 @@ bool EngineClient::start(const EngineLaunch &l, std::string &error) {
     queue_.clear();
     congested_ = false;
     ::fcntl(sock_, F_SETFL, ::fcntl(sock_, F_GETFL) | O_NONBLOCK);
+    if (use_watcher_) {
+        watcher_.set_fd(sock_);
+        watcher_.arm(false);
+    }
     WNK_LOGI(kCat, "started %s (pid %d), log %s", exe.c_str(), static_cast<int>(pid_), log_path.c_str());
 
     WpeAppHello hello{WPE_IPC_VERSION, l.width, l.height, 0};
@@ -428,7 +432,11 @@ void EngineClient::poll() {
         const ssize_t n = ::recvmsg(sock_, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
         if (n < 0) {
             if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) return;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                // Everything read: have the watcher report the next message (and writability, if packets wait).
+                if (use_watcher_) watcher_.arm(use_queue_ && !queue_.empty());
+                return;
+            }
             lost(std::string("recv: ") + std::strerror(errno));
             return;
         }
@@ -634,6 +642,7 @@ void EngineClient::unmap() {
 
 void EngineClient::lost(const std::string &why) {
     WNK_LOGW(kCat, "engine lost: %s", why.c_str());
+    watcher_.set_fd(-1);  // before the descriptor is closed
     if (sock_ >= 0) ::close(sock_);
     sock_ = -1;
     queue_.clear();  // stale input must not reach the next engine
@@ -649,6 +658,7 @@ void EngineClient::stop() {
         queue_.clear();
         send(WPE_APP_QUIT, 0, nullptr, 0);
         queue_.clear();
+        watcher_.set_fd(-1);  // before the descriptor is closed
         ::close(sock_);
         sock_ = -1;
     }

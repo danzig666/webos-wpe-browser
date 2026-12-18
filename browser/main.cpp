@@ -594,6 +594,11 @@ class App : public wnk::app::Delegate {
         for (const auto &u : unknown_flags) WNK_LOGW(kCat, "unknown flag '%s' ignored", u.c_str());
         WNK_LOGI(kCat, "SwiftTV %s (%s base), flags: %s", kVersion, kBaseVersion, flags_.describe().c_str());
         engine_.set_send_queue(flags_.send_queue);
+        if (flags_.engine_wake) {
+            // An empty task is enough: the dispatcher wakes the idle loop, and the next on_frame polls the engine.
+            auto *dispatcher = &ctx.dispatcher();
+            engine_.set_wake([dispatcher] { dispatcher->post([] {}); });
+        }
         browser::TabPolicyConfig policy;
         policy.adaptive = flags_.adaptive_tabs;
         policy.upstream_limit = kMaxLiveTabs;
@@ -1197,7 +1202,7 @@ class App : public wnk::app::Delegate {
                            "mem=%s total_kb=%llu ui_kb=%llu engine_kb=%llu web_kb=%llu net_kb=%llu other_kb=%llu procs=%zu "
                            "cpu_ui=%.1f cpu_engine=%.1f cpu_web=%.1f cpu_net=%.1f avail_mib=%lld tabs=%zu live=%zu budget=%zu "
                            "discards=%llu backlog=%zu q_queued=%llu q_merged=%llu q_dropped=%llu q_maxwait_ms=%llu "
-                           "chrome_events=%llu chrome_refreshes=%llu tab_rebuilds=%llu render=%s present=%s",
+                           "chrome_events=%llu chrome_refreshes=%llu tab_rebuilds=%llu engine_wakes=%llu render=%s present=%s",
                      f.fps, f.median_ms, f.p95_ms, f.p99_ms, f.max_ms, f.over_33ms, f.over_100ms, tree.pss ? "pss" : "rss",
                      static_cast<unsigned long long>(tree.total_kb), static_cast<unsigned long long>(tree.role_kb("ui")),
                      static_cast<unsigned long long>(tree.role_kb("engine")), static_cast<unsigned long long>(tree.role_kb("web")),
@@ -1209,7 +1214,7 @@ class App : public wnk::app::Delegate {
                      static_cast<unsigned long long>(q.dropped_moves + q.dropped_scrolls + q.dropped_repeats),
                      static_cast<unsigned long long>(q.max_wait_ms), static_cast<unsigned long long>(chrome_stats_.requests),
                      static_cast<unsigned long long>(chrome_stats_.refreshes), static_cast<unsigned long long>(chrome_stats_.tab_rebuilds),
-                     flags_.render.c_str(), present);
+                     static_cast<unsigned long long>(engine_.engine_wakes()), flags_.render.c_str(), present);
         if (flags_.overlay && screen_->perf_ != nullptr) {
             char text[512];
             std::snprintf(text, sizeof(text),
