@@ -610,6 +610,7 @@ class App : public wnk::app::Delegate {
         start_engine();
         restore_or_new_tab();
         open_launch_target(ctx.launch().params_json);
+        if (const char *st = std::getenv("SWIFTTV_SELFTEST"); st != nullptr && std::string(st) == "chrome") chrome_selftest();
         WNK_LOGI(kCat, "browser ui ready");
     }
 
@@ -637,6 +638,12 @@ class App : public wnk::app::Delegate {
 
     void on_frame(wnk::app::Context &ctx, float) override {
         engine_.poll();
+        // SwiftTV: whatever the engine reported in this poll (titles, icons, history, load state, often several
+        // per frame while a page loads) is shown by one refresh.
+        if (chrome_dirty_) {
+            chrome_dirty_ = false;
+            refresh_chrome();
+        }
         for (size_t i = 0; i < pending_closes_.size();) {
             if (ctx.ui().now_ms() < pending_closes_[i].second) { ++i; continue; }
             const TabId id = pending_closes_[i].first;
@@ -1155,21 +1162,91 @@ class App : public wnk::app::Delegate {
         if (any) refresh_chrome();
     }
 
+    // SWIFTTV_SELFTEST=chrome (host test swifttv.chrome_refresh): 50 "frames" of the engine events a loading page
+    // sends, through the real callbacks, counting what the chrome did with them.
+    void chrome_selftest() {
+        auto cb = callbacks();
+        for (int i = 0; i < 3; ++i) new_tab("https://site" + std::to_string(i) + ".example/");
+        const TabId id = active_;
+        const std::string url = tab(id)->url;
+        const ChromeStats before = chrome_stats_;
+        const int frames = 50;
+        for (int f = 0; f < frames; ++f) {
+            cb.load(id, WPE_LOAD_STARTED);
+            cb.uri(id, url);
+            cb.title(id, "Title " + std::to_string(f / 10));  // a new title every 10 frames
+            cb.history(id, true, false);
+            cb.title(id, "Title " + std::to_string(f / 10));
+            if (f % 25 == 0) cb.icon(id, "");
+            cb.load(id, WPE_LOAD_FINISHED);
+            if (chrome_dirty_) {  // what on_frame does after engine_.poll()
+                chrome_dirty_ = false;
+                refresh_chrome();
+            }
+        }
+        const uint64_t requests = chrome_stats_.requests - before.requests, refreshes = chrome_stats_.refreshes - before.refreshes,
+                       rebuilds = chrome_stats_.tab_rebuilds - before.tab_rebuilds;
+        const bool ok = flags_.dirty_chrome ? (refreshes == static_cast<uint64_t>(frames) && rebuilds <= 8 && requests > refreshes * 5)
+                                            : (refreshes == requests && rebuilds == refreshes);
+        WNK_LOGI(kCat, "chrome selftest (%s): %llu engine events, %llu refreshes, %llu tab rebuilds: %s",
+                 flags_.dirty_chrome ? "batched" : "upstream", static_cast<unsigned long long>(requests),
+                 static_cast<unsigned long long>(refreshes), static_cast<unsigned long long>(rebuilds), ok ? "PASS" : "FAIL");
+    }
+
+    // An engine event changed something the chrome shows. With dirty_chrome the refresh runs once, in this frame
+    // (on_frame, right after the poll that delivered the event); without it at once, as upstream.
+    void chrome_changed() {
+        ++chrome_stats_.requests;
+        if (flags_.dirty_chrome) chrome_dirty_ = true;
+        else refresh_chrome();
+    }
+
     void refresh_chrome() {
         const std::vector<browser::TabInfo> infos = tab_infos();
         auto &ui = ctx_->ui();
-        const bool row_focused = ui.focused() != nullptr && screen_->tabrow_->is_ancestor_of(ui.focused());
-        screen_->tabrow_->rebuild(ui, infos, active_);
-        if (row_focused) {
-            if (auto *chip = screen_->tabrow_->chip(active_)) ui.focus(chip);
-        }
-        const bool home_focused = ui.focused() != nullptr && screen_->home_->is_ancestor_of(ui.focused()) &&
-                                  ui.focused() != &screen_->home_->search().field();
-        screen_->home_->set_tabs(infos, active_);
+        ++chrome_stats_.refreshes;
+        // SwiftTV: the tab widgets are rebuilt (all chips destroyed and created again) only when what they show
+        // changed: the tabs themselves, the shown one, or a site icon. Buttons and the address below are plain
+        // property sets. Upstream rebuilt everything on every call (dirty_chrome=0 still does).
+        const bool tabs_changed = !flags_.dirty_chrome || !tabs_built_ || infos != built_infos_ || active_ != built_active_ ||
+                                  icon_epoch_ != built_icon_epoch_;
         const Tab *t = tab(active_);
         const bool page = t != nullptr && !t->url.empty();
-        if (!page) screen_->home_->set_recents(recents());
-        if (home_focused && !page) ui.focus(&screen_->home_->search().field());
+        if (tabs_changed) {
+            ++chrome_stats_.tab_rebuilds;
+            const bool row_focused = ui.focused() != nullptr && screen_->tabrow_->is_ancestor_of(ui.focused());
+            screen_->tabrow_->rebuild(ui, infos, active_);
+            if (row_focused) {
+                if (auto *chip = screen_->tabrow_->chip(active_)) ui.focus(chip);
+            }
+            built_infos_ = infos;
+            built_active_ = active_;
+            built_icon_epoch_ = icon_epoch_;
+            tabs_built_ = true;
+            home_stale_ = true;
+        }
+        // The Home page's own tab chips and recent pages are only seen on the Home page: filled when it is
+        // shown, and only when they changed (rebuilding them takes the focus off a focused card).
+        const bool home_focused = ui.focused() != nullptr && screen_->home_->is_ancestor_of(ui.focused()) &&
+                                  ui.focused() != &screen_->home_->search().field();
+        bool home_rebuilt = false;
+        if (home_stale_ && (!page || !flags_.dirty_chrome)) {
+            home_stale_ = false;
+            screen_->home_->set_tabs(infos, active_);
+            home_rebuilt = true;
+        }
+        if (!page) {
+            auto recent = recents();
+            const bool same = flags_.dirty_chrome && recent.size() == built_recents_.size() &&
+                              std::equal(recent.begin(), recent.end(), built_recents_.begin(),
+                                         [](const auto &x, const auto &y) { return x.title == y.title && x.url == y.url; });
+            if (!same) {
+                built_recents_ = recent;
+                screen_->home_->set_recents(std::move(recent));
+                home_rebuilt = true;
+            }
+        }
+        if (home_focused && !page && home_rebuilt) ui.focus(&screen_->home_->search().field());
         screen_->home_->set_visible(!page);
         screen_->page_->set_visible(page);
         screen_->back_->set_active(t != nullptr && t->can_back);
@@ -1190,8 +1267,10 @@ class App : public wnk::app::Delegate {
         else
             screen_->hints_->set_hints({{"◀ ▶", {}, "Switch tab"}, {"OK", {}, "Open"}, {"▼ BACK", {}, "Page"},
                                         {"Hold OK", {}, "More"}});
-        rebuild_overview();
-        save_session();  // cheap: written at most every 2 s by Profile::flush
+        if (tabs_changed) {
+            rebuild_overview();
+            save_session();  // cheap: written at most every 2 s by Profile::flush
+        }
     }
 
     browser::EngineCallbacks callbacks() {
@@ -1209,14 +1288,14 @@ class App : public wnk::app::Delegate {
                 const bool tv = is_tv_app(uri);
                 if (tv != t->tv_mode) WNK_LOGI(kCat, "tab %u: %s TV mode", id, tv ? "entered" : "left");
                 t->tv_mode = tv;
-                if (id == active_) refresh_chrome();
+                if (id == active_) chrome_changed();
             }
         };
         cb.title = [this](TabId id, const std::string &title) {
             if (Tab *t = tab(id); t && t->live) {
                 t->title = title;
                 profile_.set_history_title(t->url, title);
-                refresh_chrome();
+                chrome_changed();
             }
         };
         cb.progress = [this](TabId id, float v) {
@@ -1237,7 +1316,7 @@ class App : public wnk::app::Delegate {
             if (loading != t->loading) {
                 t->loading = loading;
                 if (loading) t->progress = 0;
-                refresh_chrome();
+                chrome_changed();
             }
         };
         cb.tab_created = [this](TabId id, TabId opener) { add_page_tab(id, opener); };
@@ -1266,7 +1345,8 @@ class App : public wnk::app::Delegate {
             if (t == nullptr || t->url.empty()) return;
             WNK_LOGI(kCat, "tab %u icon %s", id, url.empty() ? "(none declared)" : url.c_str());
             profile_.set_icon(t->url, url);
-            refresh_chrome();
+            ++icon_epoch_;
+            chrome_changed();
         };
         cb.edge_up = [this](TabId id) {
             auto &ui = ctx_->ui();
@@ -1277,7 +1357,7 @@ class App : public wnk::app::Delegate {
             if (Tab *t = tab(id)) {
                 t->can_back = back;
                 t->can_forward = forward;
-                if (id == active_) refresh_chrome();
+                if (id == active_) chrome_changed();
             }
         };
         cb.ime = [this](TabId id, const WpeIme &m) {
@@ -1471,6 +1551,13 @@ class App : public wnk::app::Delegate {
     browser::EngineClient engine_;
     browser::Flags flags_;
     std::unique_ptr<browser::TabPolicy> policy_;
+    // P4: chrome refresh bookkeeping (refresh_chrome, chrome_changed).
+    struct ChromeStats { uint64_t requests = 0, refreshes = 0, tab_rebuilds = 0; } chrome_stats_;
+    bool chrome_dirty_ = false, tabs_built_ = false, home_stale_ = true;
+    std::vector<browser::TabInfo> built_infos_;
+    TabId built_active_ = 0;
+    uint64_t icon_epoch_ = 0, built_icon_epoch_ = 0;
+    std::vector<browser::wren::HomeData::Item> built_recents_;
     browser::Profile profile_;
     wnk::app::Context *ctx_ = nullptr;
     wnk::ui::Navigator *nav_ = nullptr;

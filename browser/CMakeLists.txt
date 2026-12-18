@@ -79,6 +79,20 @@ wnk_add_app_test(NAME e2e.wpebrowser.starts_and_quits TARGET wpebrowser PREFIX A
         KEYS "Escape,Escape" PASS "browser ui ready")
 
 if (NOT CMAKE_CROSSCOMPILING)
+    # SwiftTV P4: the chrome's reaction to a loading page's engine events, batched (default) and as upstream.
+    foreach (_mode batched upstream)
+        add_test(NAME swifttv.chrome_refresh.${_mode} COMMAND wpebrowser)
+        if (_mode STREQUAL "upstream")
+            set(_flags "dirty_chrome=0")
+        else ()
+            set(_flags "dirty_chrome=1")
+        endif ()
+        set_tests_properties(swifttv.chrome_refresh.${_mode} PROPERTIES
+                ENVIRONMENT "SDL_VIDEODRIVER=offscreen;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data/chrome-${_mode};APP_WPEBROWSER_KEYS=Escape,Escape;SWIFTTV_SELFTEST=chrome;SWIFTTV_FLAGS=${_flags}"
+                PASS_REGULAR_EXPRESSION "chrome selftest \\(${_mode}\\): [0-9]+ engine events, [0-9]+ refreshes, [0-9]+ tab rebuilds: PASS"
+                FAIL_REGULAR_EXPRESSION "ERROR: AddressSanitizer|runtime error:|selftest.*FAIL"
+                TIMEOUT 30)
+    endforeach ()
     add_executable(engine-environment-test tests/engine_environment.cpp engine_client.cpp private_loader.cpp send_queue.cpp)
     target_compile_features(engine-environment-test PRIVATE cxx_std_17)
     target_include_directories(engine-environment-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../common")

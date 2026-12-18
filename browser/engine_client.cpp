@@ -256,7 +256,10 @@ bool EngineClient::start(const EngineLaunch &l, std::string &error) {
     WNK_LOGI(kCat, "started %s (pid %d), log %s", exe.c_str(), static_cast<int>(pid_), log_path.c_str());
 
     WpeAppHello hello{WPE_IPC_VERSION, l.width, l.height, 0};
-    return send(WPE_APP_HELLO, 0, &hello, sizeof(hello));
+    // SwiftTV: a failed HELLO means the engine is already gone (it can die before it reads anything). That is not
+    // a failure to start with nothing to say about it: poll() reports the exit and the caller restarts as usual.
+    send(WPE_APP_HELLO, 0, &hello, sizeof(hello));
+    return true;
 }
 
 bool EngineClient::send(uint32_t type, TabId tab, const void *payload, uint32_t size) {
