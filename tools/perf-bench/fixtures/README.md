@@ -17,6 +17,7 @@ what it measures.
 | `popup.html`, `popup-child.html` | window.open, opener messages, window.close | the remote |
 | `media.html` | clear video: first picture, dropped frames, seek recovery | itself (needs `clip.mp4`) |
 | `corners.html` | pointer hit testing in the four corners and the centre, CSS viewport and devicePixelRatio (render modes, zoom) | the remote |
+| `idle.html` | nothing: idle CPU of every process | - |
 | `tab-pressure.html` | a tab holding `?mb=` MB; shows a discard-and-reload | itself |
 
 Numbers from these pages are JavaScript clocks on the page's main thread. They are not what the panel shows:

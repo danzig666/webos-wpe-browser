@@ -80,6 +80,8 @@ void process_tree() {
     t = browser::sample_process_tree(100, root.string());
     require(!t.pss && t.role_kb("web") == 150000 + 90000, "RSS fallback is labelled");
     require(browser::sample_process_tree(4242, root.string()).processes.empty(), "unknown root");
+    const auto cheap = browser::sample_process_tree(100, root.string(), false);
+    require(cheap.processes.size() == 6 && cheap.total_kb == 0 && cheap.role_ticks("web") == 440, "without memory: ticks only");
     std::filesystem::remove_all(root);
     // The real /proc: this test process itself.
     const auto self = browser::sample_process_tree(static_cast<int>(::getpid()));

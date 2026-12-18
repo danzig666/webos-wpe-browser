@@ -120,7 +120,7 @@ std::string role_of(const ProcessSample &p, int root_pid, int engine_pid) {
 
 }  // namespace
 
-TreeSample sample_process_tree(int root_pid, const std::string &proc_root) {
+TreeSample sample_process_tree(int root_pid, const std::string &proc_root, bool with_memory) {
     TreeSample out;
     std::map<int, ProcessSample> all;
     if (DIR *d = ::opendir(proc_root.c_str())) {
@@ -146,6 +146,10 @@ TreeSample sample_process_tree(int root_pid, const std::string &proc_root) {
     for (int pid : queue) {
         ProcessSample p = all[pid];
         p.role = role_of(p, root_pid, engine_pid);
+        if (!with_memory) {
+            out.processes.push_back(p);
+            continue;
+        }
         const std::string dir = proc_root + "/" + std::to_string(pid);
         long long kb = parse_smaps_kb(slurp(dir + "/smaps_rollup"));
         p.pss = kb >= 0;

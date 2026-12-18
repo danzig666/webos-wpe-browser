@@ -60,7 +60,9 @@ struct TreeSample {
 bool parse_proc_stat(const std::string &text, ProcessSample &out);
 // "Pss:" (or with `key` "Rss:") in kB from smaps_rollup text; -1 when absent.
 long long parse_smaps_kb(const std::string &text, const char *key = "Pss:");
-// The process `root_pid` and all its descendants, as /proc under `proc_root` shows them now.
-TreeSample sample_process_tree(int root_pid, const std::string &proc_root = "/proc");
+// The process `root_pid` and all its descendants, as /proc under `proc_root` shows them now. Without `with_memory`
+// only the stat files are read (cheap); smaps_rollup makes the kernel walk a process's page tables, which is not
+// something to do every two seconds to a web process that is being measured.
+TreeSample sample_process_tree(int root_pid, const std::string &proc_root = "/proc", bool with_memory = true);
 
 }  // namespace browser

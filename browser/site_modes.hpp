@@ -49,6 +49,9 @@ struct SiteModes {
 
 enum class SiteVersion { Default = 0, Desktop = 1, Mobile = 2, Tv = 3 };
 const char *site_version_name(SiteVersion v);
+// A site's TV version (a /tv path or a tv. host, the same rule as the UI's): made for a remote, it starts its
+// own playback, so the autoplay restriction of Balanced and Lite is not applied to it.
+bool is_tv_app_url(const std::string &url);
 // The site family that has versions ("youtube.com", "wikipedia.org"), or "" (the key a version choice is kept under).
 std::string site_family(const std::string &url);
 // The versions a site is known to have at documented addresses (always starts with Default), or just {Default}.

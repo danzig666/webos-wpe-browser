@@ -50,6 +50,9 @@ void modes() {
 void versions() {
     using V = SiteVersion;
     require(site_versions("https://example.com/").size() == 1, "unknown sites have no versions to choose");
+    require(is_tv_app_url("https://www.youtube.com/tv#/watch?v=x") && is_tv_app_url("https://www.youtube.com/tv/") &&
+                is_tv_app_url("https://tv.example.com/") && !is_tv_app_url("https://www.youtube.com/tvshows") &&
+                !is_tv_app_url("https://www.youtube.com/watch?v=x") && !is_tv_app_url("about:blank"), "TV apps");
     require(site_family("https://m.youtube.com/x") == "youtube.com" && site_family("https://de.m.wikipedia.org/") == "wikipedia.org" &&
                 site_family("https://example.com/").empty() && site_family("https://www.wikipedia.org/").empty(), "families");
     require(site_versions("https://en.wikipedia.org/wiki/Wren").size() == 3 && site_versions("https://www.youtube.com/").size() == 4, "known sites");

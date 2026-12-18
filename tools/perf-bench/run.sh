@@ -210,8 +210,8 @@ fi
 
 # ---- idle: CPU of every process on a still page ---------------------------------------------------------------
 if has idle; then
-    launch "$base/forms.html"
-    [ -z "$dry" ] && sleep 20
+    launch "$base/idle.html"
+    [ -z "$dry" ] && sleep 24
     perf_rec idle 5
     say "idle | $(perf_lines 1)"
 fi

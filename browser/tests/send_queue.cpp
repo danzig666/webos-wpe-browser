@@ -149,6 +149,29 @@ void a_drag_keeps_every_point() {
     for (int i = 1; i <= 50; ++i) require(s.got[static_cast<size_t>(i)].as<WpePointer>().x == i, "drag order");
 }
 
+// A long drag while the engine stalls briefly: points are kept up to the soft limit, then merge, and the release
+// and what follows still fit. When the engine reads again nothing is refused and nothing is "stuck".
+void a_long_drag_cannot_crowd_out_the_release() {
+    FakeSocket s;
+    SendQueue q(s.fn());
+    s.open = false;
+    button(q, true, 0, 0, 1);
+    for (int i = 1; i <= 5000; ++i) {
+        const Push r = move(q, i, i, static_cast<uint32_t>(i + 1));
+        require(r == Push::Queued || r == Push::Merged, "a drag point is kept or merged, never refused");
+    }
+    require(q.depth() <= 193, "drag points stop growing the queue at the soft limit: " + std::to_string(q.depth()));
+    require(button(q, false, 5000, 5000, 6000) == Push::Queued, "the release fits");
+    require(key(q, true, 0xff1b, 6001) == Push::Queued && plain(q, WPE_APP_TAB_ACTIVATE, 3, 6002) == Push::Queued, "and so does what follows");
+    require(q.stats().overflows == 0 && !q.stuck(6002), "no overflow, not stuck");
+    s.open = true;
+    require(q.drain(6003) && q.empty(), "drains");
+    require(s.got.front().as<WpePointer>().kind == WPE_POINTER_DOWN, "press first");
+    const auto last_move = s.got[s.got.size() - 4].as<WpePointer>();
+    require(last_move.kind == WPE_POINTER_MOVE && last_move.x == 5000, "the drag ends where the pointer was");
+    require(s.got[s.got.size() - 3].as<WpePointer>().kind == WPE_POINTER_UP, "then the release");
+}
+
 void a_drag_begun_before_the_stall_is_known() {
     // The press went straight out; the queue must still know a button is held.
     FakeSocket s;
@@ -199,7 +222,8 @@ void held_key_and_overflow() {
     require(plain(q, WPE_APP_TAB_ACTIVATE, 2, 15) == Push::Queued, "control fits in the reserve");
     require(q.depth() == 12 && !q.stuck(15), "at the hard limit, not over");
     require(plain(q, WPE_APP_GO_BACK, 2, 16) == Push::Overflow, "over the hard limit");
-    require(q.stuck(16) && q.stats().overflows == 1, "stuck after an overflow");
+    require(!q.stuck(16) && q.stats().overflows == 1, "a full queue is not yet a hung engine (a short stall can fill it)");
+    require(q.stuck(2000), "it is once the head has also waited the grace time");
     require(q.depth() == 12, "bounded");
     const auto &st = q.stats();
     require(st.dropped_repeats == 1 && st.dropped_moves == 1 && st.dropped_scrolls == 1, "drops are counted");
@@ -222,7 +246,7 @@ void bytes_are_bounded() {
     for (int i = 0; i < 100; ++i)
         if (q.push(WPE_APP_LOAD_URI, 1, &t, sizeof(t), 1) == Push::Queued) ++kept;
     require(kept > 0 && kept < 100 && q.bytes() <= lim.hard_bytes, "byte bound holds: " + std::to_string(q.bytes()));
-    require(q.stuck(1), "and reports stuck");
+    require(!q.stuck(1) && q.stuck(1 + lim.overflow_grace_ms), "and reports stuck after the grace time");
     uint8_t big[WPE_IPC_MAX_PACKET] = {};
     require(q.push(WPE_APP_RUN_JS, 1, big, sizeof(big), 1) == Push::Error, "an oversized packet is refused");
 }
@@ -352,6 +376,7 @@ int main() {
         {"thousands_of_moves_then_a_click", thousands_of_moves_then_a_click},
         {"nothing_merges_across_a_barrier", nothing_merges_across_a_barrier},
         {"a_drag_keeps_every_point", a_drag_keeps_every_point},
+        {"a_long_drag_cannot_crowd_out_the_release", a_long_drag_cannot_crowd_out_the_release},
         {"a_drag_begun_before_the_stall_is_known", a_drag_begun_before_the_stall_is_known},
         {"wheel_steps_add_up_carefully", wheel_steps_add_up_carefully},
         {"held_key_and_overflow", held_key_and_overflow},

@@ -6,7 +6,13 @@ var FIXTURES_REV = 1;
 var bench = (function () {
     var name = (location.pathname.split('/').pop() || 'page').replace(/\.html$/, '');
     var q = new URLSearchParams(location.search);
-    function log(msg) { try { new Image().src = '/log?' + encodeURIComponent(name + ' ' + msg); } catch (e) {} }
+    // Opened from a file (tools/perf-bench/selftest.mjs) there is no server: lines go into the page instead.
+    var local = location.protocol === 'file:';
+    function log(msg) {
+        if (local) { var pre = document.getElementById('benchlog') || document.body.appendChild(Object.assign(document.createElement('pre'), {id: 'benchlog'})); pre.textContent += name + ' ' + msg + '\n'; return; }
+        try { new Image().src = '/log?' + encodeURIComponent(name + ' ' + msg); } catch (e) {}
+    }
+    addEventListener('error', function (e) { log('JSERROR ' + (e.message || e.type)); });
     function nav() {
         var n = performance.getEntriesByType('navigation')[0], fcp = 0;
         performance.getEntriesByType('paint').forEach(function (p) { if (p.name === 'first-contentful-paint') fcp = p.startTime; });

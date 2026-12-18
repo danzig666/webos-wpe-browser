@@ -46,7 +46,8 @@ bool SendQueue::merge_into_tail(uint32_t type, uint32_t tab, const void *payload
     if (type == WPE_APP_POINTER && size == sizeof(WpePointer)) {
         WpePointer next, prev;
         std::memcpy(&next, payload, sizeof(next));
-        if (next.kind != WPE_POINTER_MOVE || buttons_down_ != 0) return false;
+        // During a drag every point is kept, until the queue reaches its soft limit.
+        if (next.kind != WPE_POINTER_MOVE || (buttons_down_ != 0 && queue_.size() < limits_.soft_packets)) return false;
         if (!read_payload(tail.bytes, prev) || prev.kind != WPE_POINTER_MOVE) return false;
         write_payload(tail.bytes, next);  // the newest position and its time
         ++stats_.merged_moves;
@@ -95,8 +96,7 @@ SendQueue::Push SendQueue::push(uint32_t type, uint32_t tab, const void *payload
         if (type == WPE_APP_POINTER && size == sizeof(WpePointer)) {
             WpePointer p;
             std::memcpy(&p, payload, sizeof(p));
-            // Not while a button is held: a drag keeps its points until the hard limit.
-            if (p.kind == WPE_POINTER_MOVE && buttons_down_ == 0) {
+            if (p.kind == WPE_POINTER_MOVE) {
                 ++stats_.dropped_moves;
                 return Push::Dropped;
             }
@@ -140,6 +140,7 @@ SendQueue::Push SendQueue::push(uint32_t type, uint32_t tab, const void *payload
 }
 
 bool SendQueue::drain(uint64_t now_ms) {
+    if (queue_.empty()) overflowed_ = false;
     while (!queue_.empty()) {
         const Packet &p = queue_.front();
         const Io io = send_(p.bytes.data(), p.bytes.size());
@@ -152,6 +153,7 @@ bool SendQueue::drain(uint64_t now_ms) {
         if (now_ms >= p.queued_ms) stats_.max_wait_ms = std::max(stats_.max_wait_ms, now_ms - p.queued_ms);
         bytes_ -= p.bytes.size();
         queue_.pop_front();
+        overflowed_ = false;  // it reads again: an earlier full queue is history
     }
     return true;
 }
@@ -164,8 +166,9 @@ void SendQueue::clear() {
 }
 
 bool SendQueue::stuck(uint64_t now_ms) const {
-    if (overflowed_) return true;
-    return !queue_.empty() && now_ms >= queue_.front().queued_ms && now_ms - queue_.front().queued_ms >= limits_.stall_ms;
+    if (queue_.empty() || now_ms < queue_.front().queued_ms) return false;
+    const uint64_t waited = now_ms - queue_.front().queued_ms;
+    return waited >= limits_.stall_ms || (overflowed_ && waited >= limits_.overflow_grace_ms);
 }
 
 }  // namespace browser

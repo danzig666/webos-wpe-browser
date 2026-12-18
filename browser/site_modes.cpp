@@ -97,6 +97,14 @@ const char *site_version_name(SiteVersion v) {
     }
 }
 
+bool is_tv_app_url(const std::string &url) {
+    Parts p;
+    if (!split(url, p)) return false;
+    if (p.host.rfind("tv.", 0) == 0) return true;
+    const std::string path = p.rest.substr(0, p.rest.find_first_of("?#"));
+    return path == "/tv" || path.rfind("/tv/", 0) == 0;
+}
+
 std::string site_family(const std::string &url) {
     Parts p;
     if (!split(url, p)) return {};

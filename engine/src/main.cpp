@@ -699,7 +699,8 @@ gboolean on_decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision, W
     if (tv.empty()) {
         // SwiftTV P5: Balanced and Lite pages may not start media by themselves (WebKit's own per-navigation
         // autoplay policy; media the user starts is not affected). Standard leaves WebKit's default.
-        if (uri && g.site_modes.mode_for(uri) != browser::SpeedMode::Standard) {
+        // Not for a site's TV app (YouTube's /tv): it is driven by the remote and starts its own playback.
+        if (uri && g.site_modes.mode_for(uri) != browser::SpeedMode::Standard && !browser::is_tv_app_url(uri)) {
             WebKitWebsitePolicies *policies = webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_DENY, nullptr);
             webkit_policy_decision_use_with_policies(decision, policies);
             g_object_unref(policies);
@@ -992,7 +993,10 @@ void add_scroll_reporter(WebKitWebView *web_view, uint32_t id)
     g_signal_connect(ucm, "script-message-received::wpebScroll", G_CALLBACK(on_scroll_message), GUINT_TO_POINTER(id));
     if (webkit_user_content_manager_register_script_message_handler(ucm, "wpebIcon", kScrollWorld))
         g_signal_connect(ucm, "script-message-received::wpebIcon", G_CALLBACK(on_icon_message), GUINT_TO_POINTER(id));
-    if (webkit_user_content_manager_register_script_message_handler(ucm, "wpebState", kScrollWorld))
+    // Only when the UI's tab policy uses it (flag adaptive_tabs): with the handler absent the script's state part
+    // does not run at all, so the upstream preset has upstream's page script.
+    const char *tab_state = getenv("SWIFTTV_TAB_STATE");
+    if ((!tab_state || strcmp(tab_state, "0") != 0) && webkit_user_content_manager_register_script_message_handler(ucm, "wpebState", kScrollWorld))
         g_signal_connect(ucm, "script-message-received::wpebState", G_CALLBACK(on_state_message), GUINT_TO_POINTER(id));
     if (webkit_user_content_manager_register_script_message_handler(ucm, "wpebEdge", kScrollWorld))
         g_signal_connect(ucm, "script-message-received::wpebEdge", G_CALLBACK(on_edge_message), GUINT_TO_POINTER(id));

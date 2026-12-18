@@ -1220,19 +1220,38 @@ class App : public wnk::app::Delegate {
         if (any) refresh_chrome();
     }
 
-    // Diagnostics (flags overlay / perf_log; nothing runs with both off). Frame intervals are noted every frame
-    // (a ring of numbers); everything else is sampled every 2 s, so the overlay repaints the UI at most that
-    // often. "ui" numbers are this process's loop, not the page's compositor. No URL or title is shown or logged.
+    // Diagnostics (flags overlay / perf_log; nothing runs with both off). Loop intervals are noted every frame (a
+    // ring of numbers); everything else is sampled every 2 s on a worker, so neither the sampling nor the overlay
+    // costs the UI thread a frame. CPU ticks are read every time; memory (smaps_rollup, which makes the kernel walk
+    // each process's page tables) only every fifth time, and the line says how old its memory figures are.
+    // The "loop" numbers are intervals between iterations of the UI process's loop, idle waits included (the loop
+    // sleeps up to 100 ms when it has nothing to draw): they are NOT frame times and not comparable across flags.
+    // No URL or title is shown or logged.
     void perf_tick(double now_ms) {
         if (!flags_.overlay && !flags_.perf_log) return;
         if (perf_last_frame_ms_ > 0) perf_frames_.add(now_ms - perf_last_frame_ms_);
         perf_last_frame_ms_ = now_ms;
-        if (now_ms - perf_last_sample_ms_ < 2000) return;
+        if (now_ms - perf_last_sample_ms_ < 2000 || perf_sampling_) return;
         const double span_ms = now_ms - perf_last_sample_ms_;
         perf_last_sample_ms_ = now_ms;
-        const browser::TreeSample tree = browser::sample_process_tree(static_cast<int>(::getpid()));
-        const auto f = perf_frames_.summary();
+        perf_sampling_ = true;
+        const bool with_memory = perf_samples_++ % 5 == 0;
+        const browser::FrameTimes::Summary loop = perf_frames_.summary();
         perf_frames_.clear();
+        const int pid = static_cast<int>(::getpid());
+        auto *ctx = ctx_;
+        ctx->pool().submit([this, ctx, pid, with_memory, loop, span_ms, now_ms](const wnk::async::CancellationToken &) {
+            const browser::TreeSample tree = browser::sample_process_tree(pid, "/proc", with_memory);
+            const browser::MemoryReading mem = browser::read_mem_available();
+            ctx->dispatcher().post([this, tree, mem, with_memory, loop, span_ms, now_ms] {
+                perf_sampling_ = false;
+                perf_report(tree, mem, with_memory, loop, span_ms, now_ms);
+            });
+        });
+    }
+
+    void perf_report(const browser::TreeSample &tree, const browser::MemoryReading &mem, bool with_memory,
+                     const browser::FrameTimes::Summary &f, double span_ms, double sampled_ms) {
         static const double ticks_per_s = static_cast<double>(::sysconf(_SC_CLK_TCK));
         auto cpu = [&](const char *role) {  // percent of one core since the last sample
             const uint64_t now = tree.role_ticks(role), before = perf_prev_.role_ticks(role);
@@ -1241,40 +1260,46 @@ class App : public wnk::app::Delegate {
         };
         const double cpu_ui = cpu("ui"), cpu_engine = cpu("engine"), cpu_web = cpu("web"), cpu_net = cpu("network");
         perf_prev_ = tree;
+        if (with_memory) {
+            perf_mem_ = tree;
+            perf_mem_ms_ = sampled_ms;
+        }
+        const browser::TreeSample &m = perf_mem_;
+        const double mem_age_s = (sampled_ms - perf_mem_ms_) / 1000.0;
         const size_t live = static_cast<size_t>(std::count_if(tabs_.begin(), tabs_.end(), [](const Tab &t) { return t.live; }));
-        const browser::MemoryReading mem = browser::read_mem_available();
         const auto &q = engine_.send_stats();
         const char *present = screen_->page_->direct() ? "direct" : "shm";
         if (flags_.perf_log)
-            WNK_LOGI(kCat, "perf ui_fps=%.1f ui_ms_med=%.1f ui_ms_p95=%.1f ui_ms_p99=%.1f ui_ms_max=%.1f ui_over33=%zu ui_over100=%zu "
-                           "mem=%s total_kb=%llu ui_kb=%llu engine_kb=%llu web_kb=%llu net_kb=%llu other_kb=%llu procs=%zu "
+            WNK_LOGI(kCat, "perf loop_hz=%.1f loop_ms_med=%.1f loop_ms_p95=%.1f loop_ms_max=%.1f loop_over100=%zu "
+                           "mem=%s mem_age_s=%.0f total_kb=%llu ui_kb=%llu engine_kb=%llu web_kb=%llu net_kb=%llu other_kb=%llu procs=%zu "
                            "cpu_ui=%.1f cpu_engine=%.1f cpu_web=%.1f cpu_net=%.1f avail_mib=%lld tabs=%zu live=%zu budget=%zu "
-                           "discards=%llu backlog=%zu q_queued=%llu q_merged=%llu q_dropped=%llu q_maxwait_ms=%llu "
+                           "discards=%llu backlog=%zu q_queued=%llu q_merged=%llu q_dropped=%llu q_maxwait_ms=%llu legacy_sleeps=%llu "
                            "chrome_events=%llu chrome_refreshes=%llu tab_rebuilds=%llu engine_wakes=%llu render=%s present=%s",
-                     f.fps, f.median_ms, f.p95_ms, f.p99_ms, f.max_ms, f.over_33ms, f.over_100ms, tree.pss ? "pss" : "rss",
-                     static_cast<unsigned long long>(tree.total_kb), static_cast<unsigned long long>(tree.role_kb("ui")),
-                     static_cast<unsigned long long>(tree.role_kb("engine")), static_cast<unsigned long long>(tree.role_kb("web")),
-                     static_cast<unsigned long long>(tree.role_kb("network")), static_cast<unsigned long long>(tree.role_kb("other")),
+                     f.fps, f.median_ms, f.p95_ms, f.max_ms, f.over_100ms, m.pss ? "pss" : "rss", mem_age_s,
+                     static_cast<unsigned long long>(m.total_kb), static_cast<unsigned long long>(m.role_kb("ui")),
+                     static_cast<unsigned long long>(m.role_kb("engine")), static_cast<unsigned long long>(m.role_kb("web")),
+                     static_cast<unsigned long long>(m.role_kb("network")), static_cast<unsigned long long>(m.role_kb("other")),
                      tree.processes.size(), cpu_ui, cpu_engine, cpu_web, cpu_net,
                      mem.valid ? static_cast<long long>(mem.available_mib) : -1LL, tabs_.size(), live, policy_->budget(),
                      static_cast<unsigned long long>(policy_->discards()), engine_.send_backlog(),
                      static_cast<unsigned long long>(q.queued), static_cast<unsigned long long>(q.merged_moves + q.merged_scrolls),
                      static_cast<unsigned long long>(q.dropped_moves + q.dropped_scrolls + q.dropped_repeats),
-                     static_cast<unsigned long long>(q.max_wait_ms), static_cast<unsigned long long>(chrome_stats_.requests),
-                     static_cast<unsigned long long>(chrome_stats_.refreshes), static_cast<unsigned long long>(chrome_stats_.tab_rebuilds),
-                     static_cast<unsigned long long>(engine_.engine_wakes()), flags_.render.c_str(), present);
+                     static_cast<unsigned long long>(q.max_wait_ms), static_cast<unsigned long long>(engine_.legacy_send_sleeps()),
+                     static_cast<unsigned long long>(chrome_stats_.requests), static_cast<unsigned long long>(chrome_stats_.refreshes),
+                     static_cast<unsigned long long>(chrome_stats_.tab_rebuilds), static_cast<unsigned long long>(engine_.engine_wakes()),
+                     flags_.render.c_str(), present);
         if (flags_.overlay && screen_->perf_ != nullptr) {
             char text[512];
             std::snprintf(text, sizeof(text),
-                          "UI loop %.0f fps  %.0f / %.0f ms (med / p95)  stalls %zu\n"
+                          "UI loop %.0f rounds/s (idle waits included), longest %.0f ms\n"
                           "%s %llu MB: ui %llu  engine %llu  web %llu  net %llu%s\n"
                           "CPU %%: ui %.0f  engine %.0f  web %.0f  net %.0f\n"
                           "tabs %zu, live %zu of %zu   input backlog %zu   %s, %s",
-                          f.fps, f.median_ms, f.p95_ms, f.over_100ms, tree.pss ? "PSS" : "RSS (shared pages counted twice)",
-                          static_cast<unsigned long long>(tree.total_kb / 1024), static_cast<unsigned long long>(tree.role_kb("ui") / 1024),
-                          static_cast<unsigned long long>(tree.role_kb("engine") / 1024),
-                          static_cast<unsigned long long>(tree.role_kb("web") / 1024),
-                          static_cast<unsigned long long>(tree.role_kb("network") / 1024),
+                          f.fps, f.max_ms, m.pss ? "PSS" : "RSS (shared pages counted twice)",
+                          static_cast<unsigned long long>(m.total_kb / 1024), static_cast<unsigned long long>(m.role_kb("ui") / 1024),
+                          static_cast<unsigned long long>(m.role_kb("engine") / 1024),
+                          static_cast<unsigned long long>(m.role_kb("web") / 1024),
+                          static_cast<unsigned long long>(m.role_kb("network") / 1024),
                           mem.valid ? ("   free " + std::to_string(mem.available_mib) + " MB").c_str() : "", cpu_ui, cpu_engine, cpu_web,
                           cpu_net, tabs_.size(), live, policy_->budget(), engine_.send_backlog(), flags_.render.c_str(), present);
             screen_->perf_->set_text(text);
@@ -1615,6 +1640,7 @@ class App : public wnk::app::Delegate {
         l.swift_env = {{"SWIFTTV_SCROLL_CACHE", flags_.scroll_cache ? "1" : "0"},
                        {"SWIFTTV_SCROLL_RAF", flags_.scroll_raf ? "1" : "0"},
                        {"SWIFTTV_ICON_DEBOUNCE", flags_.dirty_chrome ? "1" : "0"},
+                       {"SWIFTTV_TAB_STATE", flags_.adaptive_tabs ? "1" : "0"},
                        {"SWIFTTV_EME", flags_.eme ? "1" : "0"}};
         l.data_dir = data_dir_ + "/webkit";
         l.cache_dir = l.data_dir + "/cache";
@@ -1679,8 +1705,10 @@ class App : public wnk::app::Delegate {
     uint64_t icon_epoch_ = 0, built_icon_epoch_ = 0;
     std::vector<browser::wren::HomeData::Item> built_recents_;
     browser::FrameTimes perf_frames_;
-    browser::TreeSample perf_prev_;
-    double perf_last_frame_ms_ = 0, perf_last_sample_ms_ = 0;
+    browser::TreeSample perf_prev_, perf_mem_;  // the last sample (CPU ticks) and the last one that read memory
+    double perf_last_frame_ms_ = 0, perf_last_sample_ms_ = 0, perf_mem_ms_ = 0;
+    bool perf_sampling_ = false;
+    uint64_t perf_samples_ = 0;
     browser::Profile profile_;
     wnk::app::Context *ctx_ = nullptr;
     wnk::ui::Navigator *nav_ = nullptr;

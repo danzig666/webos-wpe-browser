@@ -107,7 +107,10 @@ def main():
     if a.engine or has_engine:
         check(has_engine, 'engine/wpe-engine present')
         for rel in ('engine/libexec/WPEWebProcess', 'engine/libexec/WPENetworkProcess', 'engine/etc/ssl/certs/ca-certificates.crt',
-                    'engine/licenses/manifest.csv'):
+                    'engine/licenses/manifest.csv',
+                    # Direct GPU presentation (tools/build-webos-backend.sh): without these two the app still starts,
+                    # but silently falls back to shared-memory frames.
+                    'engine/lib/libWPEBackend-webos.so', 'engine/lib/libwpeb-owner.so'):
             check(base + rel in files, f'{rel} present')
         for rel in ('engine/wpe-engine', 'engine/libexec/WPEWebProcess', 'engine/libexec/WPENetworkProcess'):
             blob = read(rel)

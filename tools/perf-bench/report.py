@@ -108,7 +108,8 @@ def main():
                   f"{uniq('tv_mem_mb')} MB; transport {uniq('transport')}; fixtures rev {uniq('fixtures_rev')}; "
                   f"cache state {uniq('cache')}; positions in the sequence: {uniq('order')}; {len(metas)} runner call(s)")
     md += ['', 'Medians with (min..max, n). "pending" = not measured. Page numbers are JavaScript clocks in the page; '
-               '"UI loop" numbers are the UI process\'s own loop; neither is what the panel physically shows. '
+               'they are not what the panel physically shows. The UI loop\'s intervals are not reported: they include '
+               'idle waits, which the engine_wake flag changes by design. '
                'Memory is the app\'s own process tree (PSS unless marked RSS).', '']
     A, B = sides['A'], sides.get('B', [])
 
@@ -162,12 +163,20 @@ def main():
 
     rows = []
     for fx in sorted({r['fixture'] for r in A + B if r['kind'] == 'fixture_perf'}):
-        for name, key, unit, lower in (('UI loop frame p95', 'ui_ms_p95', ' ms', True), ('UI process CPU', 'cpu_ui', ' % of a core', True),
+        for name, key, unit, lower in (('UI process CPU', 'cpu_ui', ' % of a core', True),
                                        ('web process CPU', 'cpu_web', ' % of a core', True), ('app tree memory', 'total_kb', ' kB', True),
                                        ('input backlog (packets)', 'backlog', '', True)):
             rows.append(row(f'{fx}: {name}', 'fixture_perf', key, unit, lower, fixture=fx))
     table('The app during fixtures (its own perf line)', rows)
 
+    if any(r['kind'] in ('load_perf', 'fixture_perf', 'idle') for r in A + B):
+        table('Input path (counters since app start, from the last perf line of each run)', [
+            row('packets that had to wait in the send queue', 'fixture_perf', 'q_queued'),
+            row('longest wait in the send queue', 'fixture_perf', 'q_maxwait_ms', ' ms'),
+            row("1 ms sleeps on the UI thread (upstream's send path)", 'fixture_perf', 'legacy_sleeps'),
+            row('input dropped under congestion', 'fixture_perf', 'q_dropped'),
+            row('tab-row rebuilds', 'fixture_perf', 'tab_rebuilds'),
+        ])
     table('Idle on a still page', [
         row('UI process CPU', 'idle', 'cpu_ui', ' % of a core'), row('engine process CPU', 'idle', 'cpu_engine', ' % of a core'),
         row('web process CPU', 'idle', 'cpu_web', ' % of a core'), row('network process CPU', 'idle', 'cpu_net', ' % of a core'),

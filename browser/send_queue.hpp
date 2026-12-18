@@ -10,14 +10,16 @@
 //
 // Order is never changed. The only rewriting is of the queue's tail, by a packet of the same kind right behind it:
 //   - a pointer MOVE replaces a MOVE (same tab) while no button is down (a drag, a drawing or a selection keeps
-//     every point);
+//     every point, up to the soft limit; beyond it drag points merge too, so that a long drag during a stall can
+//     never use up the room kept for the release and for control packets);
 //   - a SCROLL adds to a SCROLL (same tab, same position, each axis in the same direction, no overflow);
 //   - above the soft limit, a key-down identical to the tail (auto-repeat) is dropped.
 // Anything else in between (keys, buttons, focus, tabs, navigation, text, resize, frame acks) is a barrier simply by
 // being the tail. Above the soft limit new MOVEs and SCROLLs that cannot merge are dropped and counted (a button
-// press carries its own position); every other packet is kept until the hard limit. Reaching the hard limit, or a
-// head packet waiting longer than stall_ms, means the engine is not reading at all: the queue reports `stuck` and
-// EngineClient restarts the engine (its existing recovery), which also resets the input state.
+// press carries its own position); every other packet is kept until the hard limit. A packet refused at the hard
+// limit while the head has waited overflow_grace_ms, or a head packet waiting stall_ms, means the engine is not
+// reading at all: the queue reports `stuck` and EngineClient restarts the engine (its existing recovery), which
+// also resets the input state.
 // The queue itself reads no clock and no socket: both are passed in, so tests drive it deterministically.
 #pragma once
 
@@ -43,6 +45,7 @@ class SendQueue {
         size_t hard_packets = 256;      // above this the engine counts as stuck (64 packets kept for control)
         size_t hard_bytes = 256 * 1024; // the same, by size (a text packet is up to ~2 KB)
         uint64_t stall_ms = 15000;      // the oldest packet has waited this long: stuck
+        uint64_t overflow_grace_ms = 2000;  // a full queue only counts as stuck once the head has waited this long
     };
 
     struct Stats {
