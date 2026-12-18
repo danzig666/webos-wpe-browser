@@ -22,6 +22,7 @@
 #include "keys.hpp"
 #include "log_export.hpp"
 #include "page_view.hpp"
+#include "perf_stats.hpp"
 #include "profile.hpp"
 #include "screens.hpp"
 #include "storage.hpp"
@@ -42,6 +43,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -49,6 +51,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 // A string launch parameter ({"target": "https://..."}), empty when absent or not a string.
@@ -189,6 +192,7 @@ class BrowserScreen : public wnk::ui::Screen {
     browser::wren::SidePanel *side_ = nullptr;
     browser::wren::QuickActions *quick_ = nullptr;
     wnk::ui::Label *message_ = nullptr;
+    wnk::ui::Label *perf_ = nullptr;  // SwiftTV: the diagnostics overlay (flag overlay), bottom left
 
     bool overlay_open() const { return open_overlay() != nullptr; }
     browser::wren::Overlay *open_overlay() const {
@@ -703,6 +707,7 @@ class App : public wnk::app::Delegate {
             }
             if (show == "zoom") show_menu(browser::wren::SidePanel::Section::Zoom);
         }
+        perf_tick(ctx.ui().now_ms());
         // SwiftTV: the memory budget for live views (at most one discard per look, see tab_policy.hpp).
         if (engine_.running()) apply_policy(policy_->periodic(tab_views(), ctx.ui().now_ms()));
         keep_overlay_focus(ctx.ui());
@@ -1162,6 +1167,68 @@ class App : public wnk::app::Delegate {
         if (any) refresh_chrome();
     }
 
+    // Diagnostics (flags overlay / perf_log; nothing runs with both off). Frame intervals are noted every frame
+    // (a ring of numbers); everything else is sampled every 2 s, so the overlay repaints the UI at most that
+    // often. "ui" numbers are this process's loop, not the page's compositor. No URL or title is shown or logged.
+    void perf_tick(double now_ms) {
+        if (!flags_.overlay && !flags_.perf_log) return;
+        if (perf_last_frame_ms_ > 0) perf_frames_.add(now_ms - perf_last_frame_ms_);
+        perf_last_frame_ms_ = now_ms;
+        if (now_ms - perf_last_sample_ms_ < 2000) return;
+        const double span_ms = now_ms - perf_last_sample_ms_;
+        perf_last_sample_ms_ = now_ms;
+        const browser::TreeSample tree = browser::sample_process_tree(static_cast<int>(::getpid()));
+        const auto f = perf_frames_.summary();
+        perf_frames_.clear();
+        static const double ticks_per_s = static_cast<double>(::sysconf(_SC_CLK_TCK));
+        auto cpu = [&](const char *role) {  // percent of one core since the last sample
+            const uint64_t now = tree.role_ticks(role), before = perf_prev_.role_ticks(role);
+            if (perf_prev_.processes.empty() || now < before || span_ms <= 0) return 0.0;
+            return 100.0 * (static_cast<double>(now - before) / ticks_per_s) / (span_ms / 1000.0);
+        };
+        const double cpu_ui = cpu("ui"), cpu_engine = cpu("engine"), cpu_web = cpu("web"), cpu_net = cpu("network");
+        perf_prev_ = tree;
+        const size_t live = static_cast<size_t>(std::count_if(tabs_.begin(), tabs_.end(), [](const Tab &t) { return t.live; }));
+        const browser::MemoryReading mem = browser::read_mem_available();
+        const auto &q = engine_.send_stats();
+        const char *present = screen_->page_->direct() ? "direct" : "shm";
+        if (flags_.perf_log)
+            WNK_LOGI(kCat, "perf ui_fps=%.1f ui_ms_med=%.1f ui_ms_p95=%.1f ui_ms_p99=%.1f ui_ms_max=%.1f ui_over33=%zu ui_over100=%zu "
+                           "mem=%s total_kb=%llu ui_kb=%llu engine_kb=%llu web_kb=%llu net_kb=%llu other_kb=%llu procs=%zu "
+                           "cpu_ui=%.1f cpu_engine=%.1f cpu_web=%.1f cpu_net=%.1f avail_mib=%lld tabs=%zu live=%zu budget=%zu "
+                           "discards=%llu backlog=%zu q_queued=%llu q_merged=%llu q_dropped=%llu q_maxwait_ms=%llu "
+                           "chrome_events=%llu chrome_refreshes=%llu tab_rebuilds=%llu render=%s present=%s",
+                     f.fps, f.median_ms, f.p95_ms, f.p99_ms, f.max_ms, f.over_33ms, f.over_100ms, tree.pss ? "pss" : "rss",
+                     static_cast<unsigned long long>(tree.total_kb), static_cast<unsigned long long>(tree.role_kb("ui")),
+                     static_cast<unsigned long long>(tree.role_kb("engine")), static_cast<unsigned long long>(tree.role_kb("web")),
+                     static_cast<unsigned long long>(tree.role_kb("network")), static_cast<unsigned long long>(tree.role_kb("other")),
+                     tree.processes.size(), cpu_ui, cpu_engine, cpu_web, cpu_net,
+                     mem.valid ? static_cast<long long>(mem.available_mib) : -1LL, tabs_.size(), live, policy_->budget(),
+                     static_cast<unsigned long long>(policy_->discards()), engine_.send_backlog(),
+                     static_cast<unsigned long long>(q.queued), static_cast<unsigned long long>(q.merged_moves + q.merged_scrolls),
+                     static_cast<unsigned long long>(q.dropped_moves + q.dropped_scrolls + q.dropped_repeats),
+                     static_cast<unsigned long long>(q.max_wait_ms), static_cast<unsigned long long>(chrome_stats_.requests),
+                     static_cast<unsigned long long>(chrome_stats_.refreshes), static_cast<unsigned long long>(chrome_stats_.tab_rebuilds),
+                     flags_.render.c_str(), present);
+        if (flags_.overlay && screen_->perf_ != nullptr) {
+            char text[512];
+            std::snprintf(text, sizeof(text),
+                          "UI loop %.0f fps  %.0f / %.0f ms (med / p95)  stalls %zu\n"
+                          "%s %llu MB: ui %llu  engine %llu  web %llu  net %llu%s\n"
+                          "CPU %%: ui %.0f  engine %.0f  web %.0f  net %.0f\n"
+                          "tabs %zu, live %zu of %zu   input backlog %zu   %s, %s",
+                          f.fps, f.median_ms, f.p95_ms, f.over_100ms, tree.pss ? "PSS" : "RSS (shared pages counted twice)",
+                          static_cast<unsigned long long>(tree.total_kb / 1024), static_cast<unsigned long long>(tree.role_kb("ui") / 1024),
+                          static_cast<unsigned long long>(tree.role_kb("engine") / 1024),
+                          static_cast<unsigned long long>(tree.role_kb("web") / 1024),
+                          static_cast<unsigned long long>(tree.role_kb("network") / 1024),
+                          mem.valid ? ("   free " + std::to_string(mem.available_mib) + " MB").c_str() : "", cpu_ui, cpu_engine, cpu_web,
+                          cpu_net, tabs_.size(), live, policy_->budget(), engine_.send_backlog(), flags_.render.c_str(), present);
+            screen_->perf_->set_text(text);
+            if (!screen_->perf_->visible()) screen_->perf_->set_visible(true);
+        }
+    }
+
     // SWIFTTV_SELFTEST=chrome (host test swifttv.chrome_refresh): 50 "frames" of the engine events a loading page
     // sends, through the real callbacks, counting what the chrome did with them.
     void chrome_selftest() {
@@ -1558,6 +1625,9 @@ class App : public wnk::app::Delegate {
     TabId built_active_ = 0;
     uint64_t icon_epoch_ = 0, built_icon_epoch_ = 0;
     std::vector<browser::wren::HomeData::Item> built_recents_;
+    browser::FrameTimes perf_frames_;
+    browser::TreeSample perf_prev_;
+    double perf_last_frame_ms_ = 0, perf_last_sample_ms_ = 0;
     browser::Profile profile_;
     wnk::app::Context *ctx_ = nullptr;
     wnk::ui::Navigator *nav_ = nullptr;
@@ -1669,6 +1739,17 @@ BrowserScreen::BrowserScreen(App &app, browser::EngineClient &engine) : Screen("
     message_->set_background(wnk::render::Color::hex(0x0C1018E6), 30);
     message_->set_align(wnk::ui::Align::Center, wnk::ui::Align::End);
     message_->set_visible(false);
+
+    // SwiftTV diagnostics overlay: hidden unless the flag `overlay` is set (App::perf_tick fills it every 2 s).
+    auto &perf_box = stack.add<wnk::ui::View>();
+    perf_box.set_width(wnk::ui::Dim::fill()).set_height(wnk::ui::Dim::fill());
+    perf_box.set_padding({30, 0, 0, 30});
+    perf_ = &perf_box.add<wnk::ui::Label>("");
+    perf_->set_padding(wnk::ui::Insets::xy(21, 15));
+    perf_->set_max_lines(4);
+    perf_->set_background(wnk::render::Color::hex(0x0C1018D9), 18);
+    perf_->set_align(wnk::ui::Align::Start, wnk::ui::Align::End);
+    perf_->set_visible(false);
 
     auto &hint_box = stack.add<wnk::ui::View>();
     hint_box.set_width(wnk::ui::Dim::fill()).set_height(wnk::ui::Dim::fill());

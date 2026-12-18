@@ -24,6 +24,7 @@ struct Flags {
     bool adaptive_tabs = true;  // P3: live-view budget from MemAvailable (0: upstream's fixed 4)
     bool dirty_chrome = true;   // P4: batched, change-driven toolbar refresh (0: rebuild on every event)
     bool overlay = false;       // diagnostics overlay (frame times, memory, CPU, tabs, input backlog)
+    bool perf_log = false;      // the same numbers as a "perf ..." log line every 2 s (tools/perf-bench reads it)
     bool eme = false;           // Widevine/EME. Off by default in SwiftTV; no CDM is touched while off
     std::string render = "quality";  // P6: quality | balanced | performance (page raster size)
 
