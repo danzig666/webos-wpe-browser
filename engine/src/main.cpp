@@ -18,6 +18,7 @@
 #include "../../common/wpe_ipc.h"
 #include "direct.h"
 #include "platform.h"
+#include "scroll_script.h"
 
 #include <wpe/webkit.h>
 
@@ -534,103 +535,23 @@ void on_web_process_terminated(WebKitWebView *view, WebKitWebProcessTerminationR
     send_error(tab_of_web_view(view), WPE_ERROR_WEB_PROCESS_CRASHED, static_cast<uint32_t>(reason), why);
 }
 
-// Whether the page is scrolled to its top, for the UI's toolbar (shown at the top, hidden once the page scrolls).
-// The script runs in its own world, so pages can neither see nor fake it. Pages that scroll an element instead of
-// the document (web apps) count too: scroll events are caught on the way down (capture) from any large scroller.
+// The page-side script for scrolling and icons lives in scroll_script.h (SwiftTV: so that it can be tested in a
+// desktop browser, tools/swifttv/scroll-test). It runs in its own world, so pages can neither see nor fake it.
 constexpr const char *kScrollWorld = "wpeb";
-constexpr const char *kScrollScript = R"JS((function () {
-    var last = null;
-    function report(top) {
-        if (top === last) return;
-        last = top;
-        window.webkit.messageHandlers.wpebScroll.postMessage(top);
-    }
-    function pageTop() {
-        var e = document.scrollingElement || document.documentElement;
-        return (window.scrollY || (e ? e.scrollTop : 0)) <= 2;
-    }
-    addEventListener('scroll', function (ev) {
-        var t = ev.target;
-        if (t === document || t === window || t === document.scrollingElement) { report(pageTop()); return; }
-        if (t && t.clientHeight > innerHeight * 0.5) report(t.scrollTop <= 2 && pageTop());
-    }, {capture: true, passive: true});
-    // Back/forward puts a page back at its old position, after this script ran and without a scroll event. Look
-    // again shortly after the page shows (always sent: the UI may have seen other pages meanwhile).
-    function recheck() {
-        last = null;
-        report(pageTop());
-        [150, 600, 1500].forEach(function (ms) { setTimeout(function () { last = null; report(pageTop()); }, ms); });
-    }
-    addEventListener('pageshow', recheck);
-    recheck();
-    // The element that scrolls the content: the document, or (web apps, sites with a fixed layout) the largest
-    // element that scrolls vertically and covers most of the screen. Spatial navigation only scrolls the box that holds
-    // the focused link, so with nothing focusable on screen such a box never moves under the arrow keys.
-    function scroller() {
-        var doc = document.scrollingElement || document.documentElement;
-        if (doc && doc.scrollHeight > doc.clientHeight + 4) return doc;
-        var best = null, bestArea = innerWidth * innerHeight * 0.3;
-        var all = document.body ? document.body.getElementsByTagName('*') : [];
-        for (var i = 0; i < all.length && i < 5000; i++) {
-            var el = all[i];
-            if (el.scrollHeight <= el.clientHeight + 4 || el.clientHeight < innerHeight * 0.4) continue;
-            var oy = getComputedStyle(el).overflowY;
-            if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') continue;
-            var area = el.clientWidth * el.clientHeight;
-            if (area > bestArea) { best = el; bestArea = area; }
-        }
-        return best || doc;
-    }
-    // Up / Down that changed nothing: spatial navigation moved no focus, nothing scrolled and the page did not take
-    // the key (defaultPrevented: web apps with their own remote handling). Down then scrolls the content box itself;
-    // Up does too unless the content is at its top, where it brings the toolbar (wpebEdge). Typing never counts.
-    addEventListener('keydown', function (ev) {
-        if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
-        var a = document.activeElement;
-        if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
-        var y = window.scrollY, s = scroller(), st = s ? s.scrollTop : 0;
-        setTimeout(function () {
-            if (ev.defaultPrevented || document.activeElement !== a || window.scrollY !== y) return;
-            if (s && s.scrollTop !== st) return;
-            var up = ev.key === 'ArrowUp';
-            if (s && (up ? s.scrollTop > 2 : s.scrollTop + s.clientHeight < s.scrollHeight - 2)) {
-                var step = Math.round(Math.min(s.clientHeight, innerHeight) * (ev.repeat ? 0.15 : 0.4));
-                s.scrollBy({top: up ? -step : step, behavior: ev.repeat ? 'auto' : 'smooth'});
-            } else if (up && !ev.repeat && pageTop()) {
-                window.webkit.messageHandlers.wpebEdge.postMessage(1);
-            }
-        }, 120);
-    }, {capture: true});
-    // The page's icon for the UI's tabs, tiles and bookmarks: apple-touch-icon (large, made for home screens), else
-    // the largest icon link in a format the UI decodes (PNG, SVG, WebP, JPEG, GIF; not ICO). Sent after load and
-    // again when the head changes (single-page apps).
-    var lastIcon = null;
-    function sendIcon() {
-        var best = null, bestScore = -1;
-        var links = document.querySelectorAll('link[rel]');
-        for (var i = 0; i < links.length; i++) {
-            var l = links[i], rel = (l.getAttribute('rel') || '').toLowerCase(), href = l.href || '';
-            if (!href || href.indexOf('data:') === 0) continue;
-            var touch = rel.indexOf('apple-touch-icon') >= 0, icon = /(^|\s)icon(\s|$)/.test(rel);
-            if (!touch && !icon) continue;
-            var type = (l.getAttribute('type') || '').toLowerCase(), path = href.split(/[?#]/)[0].toLowerCase();
-            if (/\.ico$/.test(path) || type.indexOf('icon') >= 0) continue;
-            if (!touch && !/\.(png|svg|webp|jpe?g|gif)$/.test(path) && !/png|svg|webp|jpeg|gif/.test(type)) continue;
-            var size = 0, m = /(\d+)x\d+/.exec(l.getAttribute('sizes') || '');
-            if (m) size = parseInt(m[1], 10);
-            if (/\.svg$/.test(path) || type.indexOf('svg') >= 0) size = 256;
-            var score = (touch ? 1000 : 0) + Math.min(size || 32, 512);
-            if (score > bestScore) { best = href; bestScore = score; }
-        }
-        best = best || '';
-        if (best === lastIcon) return;
-        lastIcon = best;
-        window.webkit.messageHandlers.wpebIcon.postMessage(best);
-    }
-    addEventListener('load', function () { sendIcon(); setTimeout(sendIcon, 2000); });
-    addEventListener('pageshow', function () { lastIcon = null; sendIcon(); });
-    if (document.head) new MutationObserver(function () { setTimeout(sendIcon, 300); }).observe(document.head, {childList: true});
-})();)JS";
+
+// The script with its switches in front (browser/flags.hpp, passed by the UI as SWIFTTV_* variables).
+const std::string &scroll_script()
+{
+    auto on = [](const char *name, bool fallback) {
+        const char *v = getenv(name);
+        return v && *v ? strcmp(v, "0") != 0 : fallback;
+    };
+    static const std::string source = std::string("var SWIFT_CFG = {cache: ") + (on("SWIFTTV_SCROLL_CACHE", true) ? "true" : "false")
+        + ", raf: " + (on("SWIFTTV_SCROLL_RAF", false) ? "true" : "false")
+        + ", icons: " + (on("SWIFTTV_ICON_DEBOUNCE", true) ? "true" : "false")
+        + ", debug: " + (getenv("WPE_BROWSER_DEBUG_SCROLL") ? "true" : "false") + "};\n" + kScrollScript;
+    return source;
+}
 
 // Page-load timing (Navigation Timing, after the load event), one log line per page: where the time goes (network:
 // DNS, connect/TLS, server, transfer; then parsing, scripts and layout up to DOMContentLoaded / load). Milliseconds
@@ -1022,7 +943,7 @@ void add_scroll_reporter(WebKitWebView *web_view, uint32_t id)
         g_signal_connect(ucm, "script-message-received::wpebIcon", G_CALLBACK(on_icon_message), GUINT_TO_POINTER(id));
     if (webkit_user_content_manager_register_script_message_handler(ucm, "wpebEdge", kScrollWorld))
         g_signal_connect(ucm, "script-message-received::wpebEdge", G_CALLBACK(on_edge_message), GUINT_TO_POINTER(id));
-    WebKitUserScript *script = webkit_user_script_new_for_world(kScrollScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+    WebKitUserScript *script = webkit_user_script_new_for_world(scroll_script().c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, kScrollWorld, nullptr, nullptr);
     webkit_user_content_manager_add_script(ucm, script);
     webkit_user_script_unref(script);
@@ -1746,7 +1667,12 @@ int main(int, char **)
     webkit_settings_set_enable_developer_extras(g.settings, FALSE);
     // EME (navigator.requestMediaKeySystemAccess) is off by default on WPE. Widevine comes from libocdm, which
     // drives the TV's own CDM (drm/ocdm-widevine); ClearKey is WebKit's own.
-    webkit_settings_set_enable_encrypted_media(g.settings, TRUE);
+    // SwiftTV: off unless the UI passes SWIFTTV_EME=1 (flag eme=1). Off, pages see no EME API at all, and libocdm
+    // refuses to open the TV's CDM (drm/ocdm-widevine/src/cdm_library.cpp). Clear (non-DRM) playback is unaffected.
+    const char *eme = getenv("SWIFTTV_EME");
+    const bool eme_on = eme && strcmp(eme, "1") == 0;
+    webkit_settings_set_enable_encrypted_media(g.settings, eme_on ? TRUE : FALSE);
+    log_msg("EME (Widevine) %s", eme_on ? "on" : "off (default)");
     // Experiments: WPE_BROWSER_DEBUG_SETTINGS="enable-javascript=false;enable-page-cache=0" sets WebKitSettings properties
     // (booleans, integers, strings), e.g. from the launch parameter {"wpebEnv": {"WPE_BROWSER_DEBUG_SETTINGS": "..."}}.
     if (const char *debug = getenv("WPE_BROWSER_DEBUG_SETTINGS")) {
