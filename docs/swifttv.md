@@ -134,9 +134,8 @@ ssh <tv> "luna-send -w 60000 -i luna://com.webos.appInstallService/dev/install '
 ssh <tv> "luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"org.swifttv.c3\"}'"
 ```
 
-Wait for `"state":"installed"`. If the TV answers `-5` / "ipk verified failed": the kit writes `Installed-Size` in
-KiB (as opkg expects); some firmware wants bytes. That has not come up for this package yet because it has not been
-installed; see STATUS.md.
+Wait for `"state":"installed"`. (`Installed-Size` is written in KiB by the kit; a package of the same kit with a KiB
+figure is installed on the target TV, so that unit is accepted there.)
 
 Rollback removes only SwiftTV:
 
@@ -171,6 +170,11 @@ SCENARIOS="soak" SOAK_MIN=30 bash tools/perf-bench/run.sh soak 1
 SCENARIOS="manual" bash tools/perf-bench/run.sh keys 1               # asks you to hold keys on the remote
 DRY_RUN=1 TV_SSH=x bash tools/perf-bench/run.sh try 1                # prints what it would do; needs no TV
 ```
+
+Where to run it: anywhere with `bash`, `ssh`/`scp` (or the webOS CLI) and this checkout. On the development PC
+that is Git Bash on Windows, where the SSH key is; the test server `build/minihttpd` (a static ARM binary) is built
+once in WSL with the NDK and copied to `build/` on both sides. `node tools/perf-bench/selftest.mjs` checks the
+fixtures in a desktop browser first.
 
 The runner starts and closes only the app named by `APP_ID`, works in its own `/tmp/swifttv-bench.<n>` folder on the
 TV and removes only that. It never clears a profile, so every run is a fresh process with the cache as it is; a truly

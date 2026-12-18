@@ -81,7 +81,7 @@ Device identifiers and the address stay out of Git.
 | Widevine off by default, flag `eme` | done | host: `ocdm_disabled_by_default` |
 | Diagnostics: overlay, `perf` log line (`browser/perf_stats.*`), flags `overlay`, `perf_log` | done | host: unit, one offscreen run |
 | Packaging: `tools/swifttv/package.sh`, `verify-ipk.py` | done; UI-only IPK built and verified | host |
-| Benchmark kit: `tools/perf-bench/run.sh`, `ab.sh`, `report.py`, `fixtures/` | done | dry run and synthetic records only |
+| Benchmark kit: `tools/perf-bench/run.sh`, `ab.sh`, `report.py`, `fixtures/` | done | dry run, synthetic records, fixtures in headless Chrome. Never against a TV |
 | Docs: `docs/swifttv.md` (flag table, build, install, rollback), `docs/swifttv-report.md` | done | - |
 
 Host numbers (WSL, debug build; **not** TV measurements): 6900 input events into a stalled socket in 2 ms with
@@ -94,9 +94,11 @@ commit too (`~/swifttv-results/baseline-host/asan.log`).
 ## Commands
 
 ```sh
-# Everything that needs no TV (in WSL, from ~/SwiftTV after the rsync above)
+# Everything that needs no TV (in WSL, from ~/SwiftTV after the rsync above). Verified on a fresh clone.
 bash tools/swifttv/test-host.sh
-node tools/swifttv/scroll-test/run.mjs          # on Windows, where node and Chrome are (WSL has no node)
+# On Windows, where node and Chrome are (WSL has no node): the page script (13 fixtures) and the bench fixtures (14)
+node tools/swifttv/scroll-test/run.mjs
+node tools/perf-bench/selftest.mjs
 
 # Engine: status, and what to do when it finishes
 bash tools/bootstrap-engine.sh status           # ~/webos-browser-build/br-jit.status: "exit=0" = staged
@@ -123,8 +125,10 @@ The webOS NDK was copied out of the `vplayer-build:2` image to `~/webos-ndk/arm-
 - **TV runs** (install, launch, benchmarks): need the owner's go-ahead. Nothing was installed or started on the TV;
   only read-only inspection was done.
 - **Push to the fork / CI**: waiting for the owner's go-ahead. `origin` is set; nothing was pushed.
-- **First install risk**: the kit writes `Installed-Size` in KiB. If the TV refuses the package with -5
-  ("ipk verified failed"), repack with the size in bytes.
+- **`Installed-Size` unit: settled.** The kit writes KiB; `com.sostk.vplayer_0.2.0` (same kit, KiB figure, checked in
+  `~/vplayer/dist`) is installed on this TV, so KiB is accepted. No repacking needed.
+- **GitHub**: `.github/workflows/swifttv-host.yml` (host tests on push) is prepared and has never run. The engine
+  is not built on GitHub: hours of build and ~30 GB on a free runner is an experiment, not a plan.
 
 ## Next action
 
@@ -139,4 +143,6 @@ The webOS NDK was copied out of the `vplayer-build:2` image to `~/webos-ndk/arm-
 
 `~/SwiftTV-base` (git worktree of the baseline), `~/swifttv-results`, `~/webos-ndk` (a copy; the original stays in
 the `vplayer-build:2` image), `~/webos-browser-build` (tens of GB; needed for every engine rebuild), the Debian
-packages `rsync` and `libwpewebkit-2.0-dev` installed in WSL for syncing and the syntax check.
+packages installed in WSL for this work: `rsync` (syncing), `libwpewebkit-2.0-dev` (syntax check of the engine
+wrapper), `qemu-user-static` + `binfmt-support` (the engine's staging runs an ARM tool to compile the ad-block
+rules; without them it fails at its last step).

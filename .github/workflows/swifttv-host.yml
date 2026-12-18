@@ -1,0 +1,28 @@
+# SwiftTV: the tests that need no TV, on every push to the fork's branches and on pull requests.
+# Not yet run on GitHub when this file was written (prepared locally): the first run may need a package name fixed.
+# What this does NOT do: build the WebKit engine (hours, ~30 GB; see docs/swifttv.md) or produce an installable IPK.
+name: SwiftTV host tests
+on:
+  push:
+    branches: ['swifttv/**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libsdl2-dev libgles-dev libegl-dev
+      - name: Host tests (UI, CDM adapter, page script and fixtures in headless Chrome)
+        run: CHROME="$(command -v google-chrome || command -v chromium-browser || command -v chromium)" bash tools/swifttv/test-host.sh
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-test-logs
+          path: build/test-host/

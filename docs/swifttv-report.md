@@ -19,8 +19,8 @@ performance number below is from this PC, not from the C3.
 | - | Diagnostics overlay and `perf` log line (own process tree, PSS) | unit tests with a fake `/proc` | pending |
 | - | Benchmark runner over SSH or ares, fixtures, A/B alternation, report | dry run; report on synthetic records | pending |
 
-Host tests: 13 in `browser/` (5 upstream, 8 new suites), 4 for the CDM adapter, 13 page-script fixtures. All pass,
-also under ASan/UBSan, except upstream's own smoke test under LeakSanitizer, which reports the same 2936-byte leak
+Host tests: 13 in `browser/` (5 upstream, 8 new suites), 4 for the CDM adapter, 13 page-script fixtures, 14
+benchmark-fixture runs. All pass, the C++ ones also on a fresh clone and under ASan/UBSan, except upstream's own smoke test under LeakSanitizer, which reports the same 2936-byte leak
 on the untouched base commit.
 
 ## Which changes helped, which failed
@@ -54,8 +54,8 @@ which is worth measuring before P7.
 
 ## Risks
 
-1. **No TV run.** A host test is not a working TV build. The first install may fail on something small (the
-   `Installed-Size` unit, a missing library, the loader link path).
+1. **No TV run.** A host test is not a working TV build. The first install may fail on something small (a missing
+   library, the loader link path).
 2. **P6** may simply not work on this compositor (the page would show smaller, in a corner). It is off by default.
 3. **P3 thresholds** are guesses. On a TV with 490 MB available the budget would be 3, soon 2, under real use;
    whether discarding helps more than reloading costs needs the `tabs` scenario.
