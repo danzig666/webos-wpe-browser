@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <tuple>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -86,6 +87,12 @@ void Profile::load(const std::string &dir) {
         if (j.contains("ads_allowed") && j["ads_allowed"].is_array())
             for (const auto &h : j["ads_allowed"])
                 if (h.is_string() && !h.get<std::string>().empty()) settings.ads_allowed.push_back(h.get<std::string>());
+        settings.speed_mode = std::clamp(j.value("speed_mode", 0), 0, 2);
+        for (const auto &[name, target, top] : {std::tuple<const char *, std::map<std::string, int> *, int>{"site_modes", &settings.site_modes, 2},
+                                                {"site_versions", &settings.site_versions, 3}})
+            if (j.contains(name) && j[name].is_object())
+                for (const auto &[host, v] : j[name].items())
+                    if (v.is_number_integer() && !host.empty()) (*target)[host] = std::clamp(v.get<int>(), 0, top);
     }
     if (auto j = parse(read_file(path(kBookmarks))); j.is_array()) {
         for (const auto &b : j) {
@@ -134,7 +141,10 @@ std::string Profile::serialize(unsigned part) const {
              {"restore_session", settings.restore_session},
              {"sharp_text", settings.sharp_text},
              {"block_ads", settings.block_ads},
-             {"ads_allowed", settings.ads_allowed}};
+             {"ads_allowed", settings.ads_allowed},
+             {"speed_mode", settings.speed_mode},
+             {"site_modes", settings.site_modes},
+             {"site_versions", settings.site_versions}};
         break;
     case kBookmarks:
         j = nlohmann::json::array();

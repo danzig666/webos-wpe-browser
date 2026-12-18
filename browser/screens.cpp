@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "screens.hpp"
+#include "site_modes.hpp"
 
 #include "wnk/ui/forms.hpp"
 #include "wnk/ui/ui.hpp"
@@ -149,6 +150,63 @@ class SettingsScreen : public PageScreen {
             changed(ui);
         });
         sharp.set_description("Draws pages at the screen's full resolution. Turn off if pages scroll slowly");
+
+        // SwiftTV P5: speed presets (site_modes.hpp). Every choice takes effect at once: the shown page is loaded again.
+        auto &speed = section("Speed");
+        const std::string here = h.current_url ? h.current_url() : std::string();
+        const std::string site = site_key(here);
+        auto speed_changed = [changed, h](Ui &ui) {
+            changed(ui);
+            if (h.reload_current) h.reload_current(ui);
+        };
+        auto &preset = speed.add<wnk::ui::Choice>("Page speed", std::vector<std::string>{"Standard", "Balanced", "Lite"}, s.speed_mode,
+                                                  [&s, speed_changed](Ui &ui, int i) {
+                                                      s.speed_mode = i;
+                                                      speed_changed(ui);
+                                                  });
+        preset.set_description("Balanced: videos and sounds wait until you start them. Lite: also turns off blur effects that slow scrolling. Standard changes nothing");
+        if (!site.empty()) {
+            const auto own = s.site_modes.find(site);
+            speed.add<wnk::ui::Choice>("On " + site, std::vector<std::string>{"Same as other sites", "Standard", "Balanced", "Lite"},
+                                       own == s.site_modes.end() ? 0 : own->second + 1, [&s, site, speed_changed](Ui &ui, int i) {
+                                           if (i == 0) s.site_modes.erase(site);
+                                           else s.site_modes[site] = i - 1;
+                                           speed_changed(ui);
+                                       });
+            const std::string family = site_family(here);
+            const std::vector<SiteVersion> versions = site_versions(here);
+            if (!family.empty() && versions.size() > 1) {
+                std::vector<std::string> names;
+                int current = 0;
+                const auto chosen = s.site_versions.find(family);
+                for (size_t i = 0; i < versions.size(); ++i) {
+                    names.emplace_back(site_version_name(versions[i]));
+                    if (chosen != s.site_versions.end() && chosen->second == static_cast<int>(versions[i])) current = static_cast<int>(i);
+                }
+                auto &version = speed.add<wnk::ui::Choice>("Version of " + family, names, current,
+                                                           [&s, family, versions, here, changed, h](Ui &ui, int i) {
+                    const SiteVersion v = versions[static_cast<size_t>(i)];
+                    if (v == SiteVersion::Default) s.site_versions.erase(family);
+                    else s.site_versions[family] = static_cast<int>(v);
+                    changed(ui);
+                    const std::string url = site_version_url(here, v);
+                    if (!url.empty() && h.open) h.open(ui, url);
+                    else if (h.reload_current) h.reload_current(ui);
+                });
+                version.set_description("Opens the site's own address for that version. The browser's identity is not changed");
+            }
+        }
+        if (s.speed_mode != 0 || !s.site_modes.empty() || !s.site_versions.empty())
+            speed.add<wnk::ui::ValueRow>("Reset speed settings")
+                .set_value("Standard everywhere, " + std::to_string(s.site_modes.size() + s.site_versions.size()) + " site choices removed")
+                .set_on_click([&s, speed_changed, h](Ui &ui) {
+                    s.speed_mode = 0;
+                    s.site_modes.clear();
+                    s.site_versions.clear();
+                    speed_changed(ui);
+                    ui.toast("Speed settings reset");
+                    if (h.close) h.close(ui);
+                });
 
         auto &search = section("Search engine");
         std::vector<std::string> engines;

@@ -28,6 +28,9 @@ struct PageHooks {
     std::function<void(wnk::ui::Ui &, bool history, bool cookies, bool cache, uint32_t seconds)> clear;
     std::function<std::string()> engine_version;  // "" until the engine is ready
     std::function<void(wnk::ui::Ui &)> save_logs;   // the logs to a USB drive, for a bug report
+    // SwiftTV P5: the shown page's address ("" on the Home page) and "load it again" (after a speed setting changed).
+    std::function<std::string()> current_url;
+    std::function<void(wnk::ui::Ui &)> reload_current;
 };
 
 std::unique_ptr<wnk::ui::Screen> make_settings_screen(Profile &profile, PageHooks hooks);

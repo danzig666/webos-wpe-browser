@@ -25,6 +25,7 @@
 #include "perf_stats.hpp"
 #include "profile.hpp"
 #include "screens.hpp"
+#include "site_modes.hpp"
 #include "storage.hpp"
 #include "tab_policy.hpp"
 #include "../engine/webos-backend/protocol.h"
@@ -298,6 +299,20 @@ class App : public wnk::app::Delegate {
         const std::string url = to_url(text, browser::kSearchEngines[static_cast<size_t>(profile_.settings.search_engine)].query_prefix);
         Tab *t = tab(active_);
         if (url.empty() || t == nullptr) return;
+        navigate_url(*t, versioned(url));
+    }
+
+    // SwiftTV P5: the version of the site the user chose in Settings (site_modes.hpp). Applied here only, to an
+    // address the user asked for; what the site redirects to afterwards is not touched, so nothing can loop.
+    std::string versioned(const std::string &url) const {
+        const auto chosen = profile_.settings.site_versions.find(browser::site_family(url));
+        if (chosen == profile_.settings.site_versions.end()) return url;
+        const std::string v = browser::site_version_url(url, static_cast<browser::SiteVersion>(chosen->second));
+        return v.empty() ? url : v;
+    }
+
+    void navigate_url(Tab &tab_ref, const std::string &url) {
+        Tab *t = &tab_ref;
         if (t->live) {
             t->url = url;
             engine_.load_uri(t->id, url);
@@ -1004,6 +1019,13 @@ class App : public wnk::app::Delegate {
             clear_browsing_data(ui, history, cookies, cache, seconds);
         };
         h.engine_version = [this]() { return engine_version_; };
+        h.current_url = [this]() {
+            const Tab *t = tab(active_);
+            return t != nullptr ? t->url : std::string();
+        };
+        h.reload_current = [this](wnk::ui::Ui &) {
+            if (Tab *t = tab(active_); t != nullptr && t->live) engine_.reload(t->id);
+        };
         h.save_logs = [this](wnk::ui::Ui &ui) { save_logs(ui); };
         return h;
     }
@@ -1068,6 +1090,17 @@ class App : public wnk::app::Delegate {
     void apply_settings() {
         engine_.set_adblock(profile_.settings.block_ads, profile_.settings.ads_allowed);
         engine_.set_zoom(static_cast<uint32_t>(browser::kZoomLevels[static_cast<size_t>(profile_.settings.zoom)]));
+        {
+            // Speed presets per site, and YouTube as its TV app unless the user chose its desktop or mobile version.
+            browser::SiteModes modes;
+            modes.global = static_cast<browser::SpeedMode>(profile_.settings.speed_mode);
+            for (const auto &[site, mode] : profile_.settings.site_modes) modes.sites[site] = static_cast<browser::SpeedMode>(mode);
+            const auto yt = profile_.settings.site_versions.find("youtube.com");
+            const bool youtube_tv = yt == profile_.settings.site_versions.end() || yt->second == static_cast<int>(browser::SiteVersion::Tv);
+            std::string text = modes.encode(WPE_IPC_MAX_TEXT - 8);
+            text.insert(1, youtube_tv ? " 1" : " 0");
+            engine_.set_site_modes(text);
+        }
         // Pages lay out at 2/3 of the screen (kRenderScale); 1/kRenderScale renders them at full resolution.
         // Direct presentation always does: the page surface is shown 1:1, not scaled to the page area.
         const bool direct = screen_->page_->direct();

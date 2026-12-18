@@ -24,7 +24,7 @@
 
 #include <stdint.h>
 
-#define WPE_IPC_VERSION 13u /* 13 (SwiftTV): WPE_ENGINE_TAB_STATE, WPE_CLEAR_MEMORY_CACHE */
+#define WPE_IPC_VERSION 13u /* 13 (SwiftTV): WPE_ENGINE_TAB_STATE, WPE_CLEAR_MEMORY_CACHE, WPE_APP_SET_SITE_MODES */
 #define WPE_IPC_ENGINE_FD 3
 #define WPE_IPC_FRAME_SLOTS 3u
 #define WPE_IPC_MAX_TEXT 2048u   /* bytes including the terminating NUL */
@@ -63,6 +63,8 @@ typedef enum {
                                  (a new one after a web-process crash; the dead process's surface can keep the old) */
     WPE_APP_SET_ADBLOCK,      /* WpeText: "1" (block ads) or "0", then one host per line where ads are allowed (its
                                  subdomains too); applies from each tab's next page load */
+    WPE_APP_SET_SITE_MODES,   /* WpeText (SwiftTV P5, browser/site_modes.hpp): first line "<speed mode 0..2> <youtube tv 0|1>",
+                                 then "<site>=<mode>" lines; applies from each tab's next navigation */
 
     /* engine -> app */
     WPE_ENGINE_READY = 100,   /* WpeEngineReady */

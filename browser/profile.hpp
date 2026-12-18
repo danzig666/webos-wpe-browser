@@ -26,6 +26,11 @@ struct Settings {
     bool sharp_text = true;  // render pages at the screen's resolution (1.5x), not 2/3 of it
     bool block_ads = true;   // the engine's ad blocker (EasyList, EasyPrivacy)
     std::vector<std::string> ads_allowed;  // hosts where ads are not blocked ("Allow ads on this site")
+    // SwiftTV P5 (site_modes.hpp): the page speed preset (0 Standard, 1 Balanced, 2 Lite), per-site presets by
+    // site key, and the chosen version (1 Desktop, 2 Mobile, 3 TV) of sites that have several, by site family.
+    int speed_mode = 0;
+    std::map<std::string, int> site_modes;
+    std::map<std::string, int> site_versions;
 };
 
 struct SearchEngine {

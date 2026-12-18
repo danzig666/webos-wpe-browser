@@ -19,6 +19,7 @@
 #include "direct.h"
 #include "platform.h"
 #include "scroll_script.h"
+#include "../../browser/site_modes.hpp"
 
 #include <wpe/webkit.h>
 
@@ -79,6 +80,7 @@ struct Tab {
     WebKitInputMethodContext *ime = nullptr;  // direct mode (owned by the web view)
     bool resize_pending = false;              // direct mode: resized while hidden, applied when shown
     bool ad_filtered = false;                 // the ad blocker's rule list is on the tab's content manager
+    bool lite_css = false;                    // SwiftTV P5: the Lite style sheet is on the tab's content manager
     uint32_t page_flags = 0;                  // WPE_TAB_UNSAVED_INPUT / WPE_TAB_TRANSFER, from the page script
     int32_t scroll_y = 0;
 };
@@ -103,6 +105,9 @@ struct Engine {
     // The ad blocker: EasyList and EasyPrivacy, compiled at build time (tools/adblock) into a store the engine
     // only loads. On until the UI says otherwise; hosts in adblock_allowed (and their subdomains) are left alone.
     WebKitUserContentFilter *adblock = nullptr;
+    browser::SiteModes site_modes;            // SwiftTV P5: speed presets per site (WPE_APP_SET_SITE_MODES)
+    bool youtube_tv = true;                   // YouTube opens as its TV app unless the user chose another version
+    WebKitUserStyleSheet *lite_sheet = nullptr;
     bool adblock_on = true;
     std::vector<std::string> adblock_allowed;
 
@@ -129,6 +134,7 @@ guint32 now_ms()
 }
 
 void adblock_apply(Tab &t, const char *uri);
+void speed_apply(Tab &t, const char *uri);
 
 Tab *tab_by_id(uint32_t id)
 {
@@ -464,8 +470,10 @@ void on_progress(WebKitWebView *view, GParamSpec *, gpointer)
 void on_load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer)
 {
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED) {
-        if (Tab *t = tab_by_id(tab_of_web_view(view)))
+        if (Tab *t = tab_by_id(tab_of_web_view(view))) {
             adblock_apply(*t, webkit_web_view_get_uri(view));
+            speed_apply(*t, webkit_web_view_get_uri(view));
+        }
     }
     WpeLoad l {};
     switch (event) {
@@ -624,7 +632,7 @@ void on_scroll_message(WebKitUserContentManager *, JSCValue *value, gpointer dat
 // (/embed/), APIs and the TV app itself are left alone. WPE_BROWSER_DESKTOP_YOUTUBE=1 turns it off.
 std::string youtube_tv_url(const char *uri)
 {
-    if (!uri || getenv("WPE_BROWSER_DESKTOP_YOUTUBE"))
+    if (!uri || getenv("WPE_BROWSER_DESKTOP_YOUTUBE") || !g.youtube_tv)
         return {};
     std::string u = uri;
     const size_t scheme = u.find("://");
@@ -688,8 +696,17 @@ gboolean on_decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision, W
     WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
     const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
     const std::string tv = youtube_tv_url(uri);
-    if (tv.empty())
+    if (tv.empty()) {
+        // SwiftTV P5: Balanced and Lite pages may not start media by themselves (WebKit's own per-navigation
+        // autoplay policy; media the user starts is not affected). Standard leaves WebKit's default.
+        if (uri && g.site_modes.mode_for(uri) != browser::SpeedMode::Standard) {
+            WebKitWebsitePolicies *policies = webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_DENY, nullptr);
+            webkit_policy_decision_use_with_policies(decision, policies);
+            g_object_unref(policies);
+            return TRUE;
+        }
         return FALSE;
+    }
     log_msg("tab %u: %s -> %s (YouTube's TV app)", tab_of_web_view(view), short_uri(uri).c_str(), short_uri(tv.c_str()).c_str());
     webkit_policy_decision_ignore(decision);
     g_idle_add(load_later, new std::pair<WebKitWebView *, std::string>(WEBKIT_WEB_VIEW(g_object_ref(view)), tv));
@@ -1396,6 +1413,39 @@ void adblock_apply(Tab &t, const char *uri)
     t.ad_filtered = want;
 }
 
+// SwiftTV P5 (browser/site_modes.hpp). Lite adds two rules as a user style sheet, per tab and removed again when the
+// tab moves to a page that is not Lite: no backdrop blur (with CPU painting a blurred header repaints its whole
+// backdrop on every scroll step) and no forced smooth scrolling. Nothing else is restyled.
+constexpr const char *kLiteStyle =
+    "*, *::before, *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }\n"
+    "html { scroll-behavior: auto !important; }\n";
+
+void speed_apply(Tab &t, const char *uri)
+{
+    const bool lite = uri && g.site_modes.mode_for(uri) == browser::SpeedMode::Lite;
+    if (lite == t.lite_css)
+        return;
+    WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(t.web_view);
+    if (lite) {
+        if (!g.lite_sheet)
+            g.lite_sheet = webkit_user_style_sheet_new(kLiteStyle, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_STYLE_LEVEL_USER, nullptr, nullptr);
+        webkit_user_content_manager_add_style_sheet(ucm, g.lite_sheet);
+    } else if (g.lite_sheet)
+        webkit_user_content_manager_remove_style_sheet(ucm, g.lite_sheet);
+    t.lite_css = lite;
+}
+
+void set_site_modes(const std::string &text)
+{
+    g.site_modes = browser::SiteModes::decode(text);
+    // First line: "<mode> <youtube tv 0|1>".
+    const size_t eol = text.find('\n');
+    const std::string first = text.substr(0, eol);
+    g.youtube_tv = first.size() < 3 || first[2] != '0';
+    log_msg("speed: %s by default, %zu site(s) with their own, YouTube %s", browser::speed_mode_name(g.site_modes.global),
+        g.site_modes.sites.size(), g.youtube_tv ? "as its TV app" : "as the site");
+}
+
 void adblock_apply_all()
 {
     for (auto &[id, t] : g.tabs)
@@ -1581,6 +1631,9 @@ void handle_message(const uint8_t *buf, ssize_t n)
     }
     case WPE_APP_SET_ADBLOCK:
         set_adblock(text_of(buf, n, h));
+        break;
+    case WPE_APP_SET_SITE_MODES:
+        set_site_modes(text_of(buf, n, h));
         break;
     case WPE_APP_QUIT:
         g_main_loop_quit(g.loop);

@@ -113,6 +113,9 @@ class EngineClient {
     // The ad blocker, for every tab from its next page load: on or off, and the hosts where ads are allowed.
     void set_adblock(bool on, const std::vector<std::string> &allowed);
 
+    // SwiftTV P5: speed presets per site and whether YouTube opens as its TV app (WPE_APP_SET_SITE_MODES).
+    void set_site_modes(const std::string &text) { send_text(WPE_APP_SET_SITE_MODES, 0, text); }
+
     // Page size and input: always the active tab.
     void resize(uint32_t w, uint32_t h);
     void set_visible(bool v);
