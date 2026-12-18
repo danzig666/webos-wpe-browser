@@ -55,6 +55,17 @@ uint64_t monotonic_ms() {
 
 }  // namespace
 
+EngineClient::EngineClient(EngineCallbacks cb)
+    : cb_(std::move(cb)), queue_([this](const uint8_t *packet, size_t size) {
+          for (;;) {
+              if (::send(sock_, packet, size, MSG_NOSIGNAL | MSG_DONTWAIT) >= 0) return SendQueue::Io::Sent;
+              if (errno == EINTR) continue;
+              if (errno == EAGAIN || errno == EWOULDBLOCK) return SendQueue::Io::WouldBlock;
+              send_errno_ = errno;
+              return SendQueue::Io::Error;
+          }
+      }) {}
+
 EngineClient::~EngineClient() { stop(); }
 
 bool EngineClient::start(const EngineLaunch &l, std::string &error) {
@@ -184,7 +195,8 @@ bool EngineClient::start(const EngineLaunch &l, std::string &error) {
     if (gpu && !l.surface_group.empty()) {
         set_env(env, "WPE_BROWSER_PRESENT", "direct");
         set_env(env, "WPEB_SURFACE_GROUP", l.surface_group);
-        set_env(env, "WPEB_APP_ID", "org.sostk.wpebrowser");  // the page surfaces' webOS window role
+        // The page surfaces' webOS window role: this app's id.
+        set_env(env, "WPEB_APP_ID", l.app_id.empty() ? "org.swifttv.c3" : l.app_id);
         set_env(env, "WPEB_SURFACE_LAYER", l.surface_layer.empty() ? "page" : l.surface_layer);
         // The full socket path, so the web processes need not share our XDG_RUNTIME_DIR / WAYLAND_DISPLAY.
         if (!l.wayland_socket.empty()) set_env(env, "WPEB_WAYLAND_SOCKET", l.wayland_socket);
@@ -211,6 +223,8 @@ bool EngineClient::start(const EngineLaunch &l, std::string &error) {
             WNK_LOGI(kCat, "engine env %s=%s (launch parameter)", name.c_str(), value.c_str());
         }
     }
+    for (const auto &[name, value] : l.swift_env)
+        if (name.rfind("SWIFTTV_", 0) == 0) set_env(env, name, value);
     set_env(env, "WPE_BROWSER_DATA_DIR", l.data_dir);
     set_env(env, "WPE_BROWSER_CACHE_DIR", l.cache_dir);
     std::vector<char *> envp;
@@ -236,6 +250,8 @@ bool EngineClient::start(const EngineLaunch &l, std::string &error) {
         return false;
     }
     sock_ = sv[0];
+    queue_.clear();
+    congested_ = false;
     ::fcntl(sock_, F_SETFL, ::fcntl(sock_, F_GETFL) | O_NONBLOCK);
     WNK_LOGI(kCat, "started %s (pid %d), log %s", exe.c_str(), static_cast<int>(pid_), log_path.c_str());
 
@@ -247,6 +263,19 @@ bool EngineClient::send(uint32_t type, TabId tab, const void *payload, uint32_t 
     if (sock_ < 0) return false;
     uint8_t packet[WPE_IPC_MAX_PACKET];
     if (sizeof(WpeMsgHeader) + size > sizeof(packet)) return false;
+    if (use_queue_) {
+        switch (queue_.push(type, tab, payload, size, monotonic_ms())) {
+        case SendQueue::Push::Error:
+            WNK_LOGW(kCat, "send type %u: %s", type, std::strerror(send_errno_));
+            return false;
+        case SendQueue::Push::Overflow:
+            // poll() sees queue_.stuck() and restarts the engine; nothing waits here.
+            WNK_LOGW(kCat, "send type %u: the engine is not reading (%zu packets waiting)", type, queue_.depth());
+            return false;
+        default: return true;
+        }
+    }
+    // Upstream's path (flag send_queue=0), kept for comparison.
     const WpeMsgHeader h{type, size, tab};
     std::memcpy(packet, &h, sizeof(h));
     if (size) std::memcpy(packet + sizeof(h), payload, size);
@@ -256,6 +285,7 @@ bool EngineClient::send(uint32_t type, TabId tab, const void *payload, uint32_t 
         if (errno == EINTR) continue;
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             // The engine is busy (a page is loading); input can wait a few ms rather than be lost.
+            ++legacy_sleeps_;
             ::usleep(1000);
             continue;
         }
@@ -347,6 +377,40 @@ void EngineClient::poll() {
                 std::snprintf(why, sizeof(why), "exited with status %d", WEXITSTATUS(status));
             lost(why);
             return;
+        }
+    }
+    if (sock_ >= 0 && use_queue_) {
+        const uint64_t now = monotonic_ms();
+        if (!queue_.drain(now)) {
+            lost(std::string("send: ") + std::strerror(send_errno_));
+            return;
+        }
+        if (queue_.stuck(now)) {
+            // Not one packet read for stall_ms, or the queue is full: the engine hangs. Its process is replaced
+            // (the caller's `exited` handling restarts it), which also drops every held key and button.
+            WNK_LOGE(kCat, "the engine stopped reading (%zu packets, %zu bytes waiting); restarting it",
+                     queue_.depth(), queue_.bytes());
+            if (pid_ > 0) {
+                ::kill(pid_, SIGKILL);
+                ::waitpid(pid_, nullptr, 0);
+                pid_ = -1;
+            }
+            lost("stopped responding");
+            return;
+        }
+        if (!queue_.empty() && !congested_) {
+            congested_ = true;
+            congested_since_ms_ = now;
+        } else if (queue_.empty() && congested_) {
+            congested_ = false;
+            const auto &st = queue_.stats();
+            WNK_LOGI(kCat, "send queue drained after %llu ms (so far: %llu queued, max depth %llu, %llu moves and "
+                           "%llu wheel steps merged, %llu dropped, longest wait %llu ms)",
+                     static_cast<unsigned long long>(now - congested_since_ms_),
+                     static_cast<unsigned long long>(st.queued), static_cast<unsigned long long>(st.max_depth),
+                     static_cast<unsigned long long>(st.merged_moves), static_cast<unsigned long long>(st.merged_scrolls),
+                     static_cast<unsigned long long>(st.dropped_moves + st.dropped_scrolls + st.dropped_repeats),
+                     static_cast<unsigned long long>(st.max_wait_ms));
         }
     }
     while (sock_ >= 0) {
@@ -562,13 +626,19 @@ void EngineClient::lost(const std::string &why) {
     WNK_LOGW(kCat, "engine lost: %s", why.c_str());
     if (sock_ >= 0) ::close(sock_);
     sock_ = -1;
+    queue_.clear();  // stale input must not reach the next engine
+    congested_ = false;
     unmap();
     if (cb_.exited) cb_.exited(why);
 }
 
 void EngineClient::stop() {
     if (sock_ >= 0) {
+        // Whatever still waits is not worth delivering to an engine that is told to quit; QUIT itself is tried
+        // once, and closing the socket ends the engine anyway (its G_IO_HUP handler).
+        queue_.clear();
         send(WPE_APP_QUIT, 0, nullptr, 0);
+        queue_.clear();
         ::close(sock_);
         sock_ = -1;
     }

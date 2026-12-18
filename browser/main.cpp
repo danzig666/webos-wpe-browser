@@ -17,6 +17,7 @@
 #include "wren_ui.hpp"
 #include "direct_owner.hpp"
 #include "engine_client.hpp"
+#include "flags.hpp"
 #include "media_server.hpp"
 #include "keys.hpp"
 #include "log_export.hpp"
@@ -63,7 +64,12 @@ using browser::TabId;
 namespace pal = browser::palette;
 
 constexpr const char *kCat = "browser";
-constexpr const char *kVersion = "0.3.4";
+// SwiftTV 0.1.0, a fork of Wren 0.3.4 (upstream 742fc14).
+constexpr const char *kVersion = "0.1.0";
+constexpr const char *kBaseVersion = "Wren 0.3.4";
+#ifndef SWIFTTV_APPID
+#define SWIFTTV_APPID "org.swifttv.c3"
+#endif
 // Pages are rendered at this fraction of the view's size in 1920x1080 logical units and scaled up by the
 // GPU: CPU rendering at about 1280 px wide keeps scrolling usable, and CSS px at that size read well from a sofa.
 constexpr float kRenderScale = 2.0f / 3.0f;
@@ -571,6 +577,13 @@ class App : public wnk::app::Delegate {
     void on_start(wnk::app::Context &ctx) override {
         ctx_ = &ctx;
         browser::set_icon_dir("file://" + ctx.launch().app_dir + "/icons/");
+        // Feature flags (flags.hpp): environment first, the launch parameter wins.
+        std::vector<std::string> unknown_flags;
+        if (const char *env = std::getenv("SWIFTTV_FLAGS")) flags_.apply(env, &unknown_flags);
+        flags_.apply(launch_param(ctx.launch().params_json, "swiftFlags"), &unknown_flags);
+        for (const auto &u : unknown_flags) WNK_LOGW(kCat, "unknown flag '%s' ignored", u.c_str());
+        WNK_LOGI(kCat, "SwiftTV %s (%s base), flags: %s", kVersion, kBaseVersion, flags_.describe().c_str());
+        engine_.set_send_queue(flags_.send_queue);
         data_dir_ = data_dir(ctx);
         profile_.load(data_dir_ + "/profile");
         auto &ui = ctx.ui();
@@ -981,7 +994,7 @@ class App : public wnk::app::Delegate {
         browser::LogExportRequest req;
         req.runtime_dir = ctx_->runtime_dir().empty() ? "/tmp" : ctx_->runtime_dir();
         const auto &d = ctx_->device();
-        req.header.push_back(std::string("Wren ") + kVersion + ", WPE WebKit " +
+        req.header.push_back(std::string("SwiftTV ") + kVersion + " (" + kBaseVersion + " base), WPE WebKit " +
                              (engine_version_.empty() ? std::string("(not running)") : engine_version_));
         req.header.push_back("TV: " + d.summary());
         WNK_LOGI(kCat, "saving logs to %s", dest.c_str());
@@ -1340,6 +1353,10 @@ class App : public wnk::app::Delegate {
                 for (const auto &[k, v] : j["wpebEnv"].items())
                     if (v.is_string()) l.extra_env.emplace_back(k, v.get<std::string>());
         }
+        l.app_id = ctx.launch().app_id;
+        l.swift_env = {{"SWIFTTV_SCROLL_CACHE", flags_.scroll_cache ? "1" : "0"},
+                       {"SWIFTTV_SCROLL_RAF", flags_.scroll_raf ? "1" : "0"},
+                       {"SWIFTTV_EME", flags_.eme ? "1" : "0"}};
         l.data_dir = data_dir_ + "/webkit";
         l.cache_dir = l.data_dir + "/cache";
         make_dir(l.data_dir);
@@ -1393,6 +1410,7 @@ class App : public wnk::app::Delegate {
     }
 
     browser::EngineClient engine_;
+    browser::Flags flags_;
     browser::Profile profile_;
     wnk::app::Context *ctx_ = nullptr;
     wnk::ui::Navigator *nav_ = nullptr;
@@ -1562,8 +1580,8 @@ bool BrowserScreen::on_back(wnk::ui::Ui &ui) {
 
 int main(int argc, char **argv) {
     wnk::app::AppConfig config;
-    config.fallback_app_id = "org.sostk.wpebrowser";
-    config.title = "Wren";
+    config.fallback_app_id = SWIFTTV_APPID;
+    config.title = "SwiftTV";
     config.font_regular = "fonts/Manrope-Regular.ttf";
     config.font_bold = "fonts/Manrope-SemiBold.ttf";
     config.script_env_prefix = "APP_WPEBROWSER";

@@ -196,7 +196,7 @@ class SettingsScreen : public PageScreen {
             .set_on_click([h](Ui &ui) {
                 if (h.save_logs) h.save_logs(ui);
             });
-        help.add<wnk::ui::ValueRow>("Report a problem").set_value("github.com/sostk/webos-wpe-browser/issues");
+        help.add<wnk::ui::ValueRow>("Report a problem").set_value("github.com/danzig666/webos-wpe-browser/issues");
     }
 };
 

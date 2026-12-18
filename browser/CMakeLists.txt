@@ -28,8 +28,18 @@ else ()
     message(STATUS "wpebrowser: no staged engine; the package will show 'engine not found'")
 endif ()
 
-add_executable(wpebrowser main.cpp chrome.cpp screens.cpp profile.cpp storage.cpp private_loader.cpp engine_client.cpp page_view.cpp keys.cpp direct_owner.cpp media_server.cpp lg_media_player.cpp wren_ui.cpp log_export.cpp)
+# SwiftTV: one place for the app's id (also browser/build.sh and tools/stage-engine.sh, which take SWIFTTV_APPID
+# from the environment). A different id from Wren's: the two install side by side and never share a profile,
+# runtime folder or update feed.
+set(SWIFTTV_APPID "org.swifttv.c3" CACHE STRING "webOS app id of this build")
+if (DEFINED ENV{SWIFTTV_APPID})
+    set(SWIFTTV_APPID "$ENV{SWIFTTV_APPID}" CACHE STRING "webOS app id of this build" FORCE)
+endif ()
+
+add_executable(wpebrowser main.cpp chrome.cpp screens.cpp profile.cpp storage.cpp private_loader.cpp engine_client.cpp page_view.cpp keys.cpp direct_owner.cpp media_server.cpp lg_media_player.cpp wren_ui.cpp log_export.cpp
+        send_queue.cpp flags.cpp)
 target_include_directories(wpebrowser PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+target_compile_definitions(wpebrowser PRIVATE SWIFTTV_APPID="${SWIFTTV_APPID}")
 target_link_libraries(wpebrowser PRIVATE wnk_app wnk_media_ndl wnk_media_starfish ${CMAKE_DL_LIBS})
 if (WNK_WEBOS)
     # LG's buffer-feed media pipeline (lg_media_player.cpp), from the NDK's starfish-media-pipeline header.
@@ -48,10 +58,10 @@ add_custom_command(TARGET wpebrowser POST_BUILD
 
 wnk_add_webos_package(
         TARGET wpebrowser
-        APPID org.sostk.wpebrowser
-        TITLE "Wren"
-        VERSION 0.3.4
-        VENDOR "sostk"
+        APPID ${SWIFTTV_APPID}
+        TITLE "SwiftTV"
+        VERSION 0.1.0
+        VENDOR "SwiftTV (fork of Wren by sostk)"
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.png"
         LARGE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/largeIcon.png"
         ICON_COLOR "#0b1020"
@@ -69,11 +79,21 @@ wnk_add_app_test(NAME e2e.wpebrowser.starts_and_quits TARGET wpebrowser PREFIX A
         KEYS "Escape,Escape" PASS "browser ui ready")
 
 if (NOT CMAKE_CROSSCOMPILING)
-    add_executable(engine-environment-test tests/engine_environment.cpp engine_client.cpp private_loader.cpp)
+    add_executable(engine-environment-test tests/engine_environment.cpp engine_client.cpp private_loader.cpp send_queue.cpp)
     target_compile_features(engine-environment-test PRIVATE cxx_std_17)
     target_include_directories(engine-environment-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../common")
     target_link_libraries(engine-environment-test PRIVATE wnk_logging)
     add_test(NAME engine.environment COMMAND engine-environment-test)
+    # SwiftTV: policy units, host-tested without the kit.
+    add_executable(send-queue-test tests/send_queue.cpp send_queue.cpp flags.cpp)
+    target_compile_features(send-queue-test PRIVATE cxx_std_17)
+    target_include_directories(send-queue-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+    add_test(NAME swifttv.send_queue COMMAND send-queue-test)
+    add_executable(engine-stall-test tests/engine_stall.cpp engine_client.cpp private_loader.cpp send_queue.cpp)
+    target_compile_features(engine-stall-test PRIVATE cxx_std_17)
+    target_include_directories(engine-stall-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+    target_link_libraries(engine-stall-test PRIVATE wnk_logging)
+    add_test(NAME swifttv.engine_stall COMMAND engine-stall-test)
     add_executable(storage-test tests/storage.cpp storage.cpp)
     target_compile_features(storage-test PRIVATE cxx_std_17)
     target_include_directories(storage-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

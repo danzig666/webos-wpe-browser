@@ -4,6 +4,7 @@
 // Main thread only; poll() is called once per loop iteration.
 #pragma once
 
+#include "send_queue.hpp"
 #include "wpe_ipc.h"
 
 #include <cstdint>
@@ -71,11 +72,15 @@ struct EngineLaunch {
     // Extra engine environment for experiments (launch parameter {"wpebEnv": {"WEBKIT_...": "..."}}): applied last,
     // only names starting with WEBKIT_, JSC_, WPE_BROWSER_DEBUG or GST_DEBUG.
     std::vector<std::pair<std::string, std::string>> extra_env;
+    // SwiftTV: the app's own id (the page surfaces' webOS window role; upstream hard-coded Wren's), and engine
+    // switches chosen by the app itself (browser/flags.hpp), set as they are: SWIFTTV_* names only.
+    std::string app_id;
+    std::vector<std::pair<std::string, std::string>> swift_env;
 };
 
 class EngineClient {
  public:
-    explicit EngineClient(EngineCallbacks cb) : cb_(std::move(cb)) {}
+    explicit EngineClient(EngineCallbacks cb);
     ~EngineClient();
     EngineClient(const EngineClient &) = delete;
     EngineClient &operator=(const EngineClient &) = delete;
@@ -122,6 +127,14 @@ class EngineClient {
     void set_scale(uint32_t permille);
     uint32_t scale() const { return scale_; }  // the last set_scale, permille
 
+    // SwiftTV (send_queue.hpp): messages wait in a bounded queue while the engine does not read, instead of
+    // blocking the UI thread. Off = upstream's sleep-and-retry (flag send_queue=0). Set before start().
+    void set_send_queue(bool on) { use_queue_ = on; }
+    void set_send_limits(const SendQueue::Limits &limits) { queue_.set_limits(limits); }
+    size_t send_backlog() const { return queue_.depth(); }
+    const SendQueue::Stats &send_stats() const { return queue_.stats(); }
+    uint64_t legacy_send_sleeps() const { return legacy_sleeps_; }  // 1 ms sleeps taken by the upstream path
+
  private:
     bool send(uint32_t type, TabId tab, const void *payload, uint32_t size);
     void send_text(uint32_t type, TabId tab, const std::string &text);
@@ -138,6 +151,12 @@ class EngineClient {
     uint32_t scale_ = 1000;
     EngineFrame frame_;
     bool have_frame_ = false;
+    SendQueue queue_;
+    bool use_queue_ = true;
+    bool congested_ = false;        // the queue held packets at the last poll()
+    uint64_t congested_since_ms_ = 0;
+    int send_errno_ = 0;
+    uint64_t legacy_sleeps_ = 0;
 };
 
 }  // namespace browser

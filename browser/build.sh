@@ -14,6 +14,7 @@ kit="${WNK_KIT_DIR:-../third_party/webos-native-app-kit}"
 [[ -f "$kit/tools/common.sh" ]] || { echo "error: the kit is not at $kit (set WNK_KIT_DIR)" >&2; exit 1; }
 source "$kit/tools/common.sh"
 export WNK_KIT_DIR="$KIT_ROOT"
+appid=${SWIFTTV_APPID:-org.swifttv.c3}
 host() {
     cmake --preset "$1"
     cmake --build --preset "$1" -j"$(nproc)"
@@ -30,9 +31,9 @@ case "${1:-host}" in
         cmake --build --preset webos-release --target wnk-ipks
         ls -l build/webos-release/dist/ ;;
     install)
-        ipk="$(ls -t build/webos-release/dist/org.sostk.wpebrowser_*_arm.ipk 2>/dev/null | head -n 1)"
+        ipk="$(ls -t "build/webos-release/dist/${appid}"_*_arm.ipk 2>/dev/null | head -n 1)"
         [[ -n "$ipk" ]] || die "no package yet: ./build.sh webos"
         exec "$KIT_ROOT/tools/install.sh" "$ipk" ;;
-    launch) exec "$KIT_ROOT/tools/launch.sh" org.sostk.wpebrowser ;;
+    launch) exec "$KIT_ROOT/tools/launch.sh" "$appid" ;;
     *) die "usage: ./build.sh [host|asan|run|webos|install|launch]" ;;
 esac
