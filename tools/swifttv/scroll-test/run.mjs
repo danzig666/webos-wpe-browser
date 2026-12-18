@@ -31,11 +31,12 @@ function findChrome() {
 
 // Page-side helpers shared by every fixture. `finish(extra)` writes the result where --dump-dom shows it.
 const prelude = `
-var sent = {scroll: [], edge: 0, icon: [], perf: []};
+var sent = {scroll: [], edge: 0, icon: [], perf: [], state: []};
 window.webkit = {messageHandlers: {
     wpebScroll: {postMessage: function (v) { sent.scroll.push(v); }},
     wpebEdge: {postMessage: function () { sent.edge++; }},
     wpebIcon: {postMessage: function (v) { sent.icon.push(v); }},
+    wpebState: {postMessage: function (v) { sent.state.push(v); }},
     wpebPerf: {postMessage: function (v) { sent.perf.push(v); }}}};
 function key(name, repeat, onTarget) {
     var ev = new KeyboardEvent('keydown', {key: name, repeat: !!repeat, bubbles: true, cancelable: true, composed: true});
@@ -59,7 +60,7 @@ async function hold(name, count, gapMs, onTarget) {
 }
 function finish(extra) {
     var s = window.__swiftScroll || {};
-    var out = Object.assign({stats: s, edge: sent.edge, icons: sent.icon.length, raf: !!window.__rafWorks}, extra || {});
+    var out = Object.assign({stats: s, state: sent.state, edge: sent.edge, icons: sent.icon.length, raf: !!window.__rafWorks}, extra || {});
     var pre = document.createElement('pre');
     pre.id = 'swift-result';
     pre.textContent = JSON.stringify(out);
@@ -196,6 +197,23 @@ const fixtures = {
             sw.top < 4000 || `only Up acts: ${sw.top}`,
         ],
     },
+    'tab-state-for-the-discard-policy': {
+        body: `<form id="f"><input id="a"><textarea id="b"></textarea><input id="c" type="checkbox"></form>${tall(5000)}`,
+        test: `function type(id, text) { var el = document.getElementById(id); el.value = text; el.dispatchEvent(new Event('input', {bubbles: true})); }
+               await wait(700);                       // the first report: nothing typed, at the top
+               type('c', 'on'); await wait(700);      // a checkbox is not unsaved text
+               type('a', 'secret words'); await wait(700);
+               scrollTo(0, 1234); document.dispatchEvent(new Event('scroll')); await wait(700);
+               type('a', ''); await wait(6000);       // emptied again: noticed by the slow re-check or the next event
+               type('b', 'more'); await wait(700);
+               document.getElementById('f').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})); await wait(700);
+               finish({});`,
+        check: (up, sw) => [
+            JSON.stringify(sw.state) === JSON.stringify(['0 0', '2 0', '2 1234', '0 1234', '2 1234', '0 1234']) || `state messages: ${JSON.stringify(sw.state)}`,
+            JSON.stringify(up.state) === JSON.stringify(sw.state) || 'the same with upstream scrolling (independent of the flags)',
+            !JSON.stringify(sw.state).includes('secret') || 'no field content leaves the page',
+        ],
+    },
     'icon-lookups-are-debounced': {
         body: tall(100),
         test: `await wait(50);
@@ -215,9 +233,9 @@ const fixtures = {
 const innerStep = 400;  // px: one repeat step of slack when comparing distances
 
 const configs = {
-    upstream: '{cache: false, raf: false, icons: false, debug: false}',
-    swifttv: '{cache: true, raf: false, icons: true, debug: false}',
-    'swifttv+raf': '{cache: true, raf: true, icons: true, debug: false}',
+    upstream: '{cache: false, raf: false, icons: false, debug: false, test: true}',
+    swifttv: '{cache: true, raf: false, icons: true, debug: false, test: true}',
+    'swifttv+raf': '{cache: true, raf: true, icons: true, debug: false, test: true}',
 };
 
 const chrome = findChrome();

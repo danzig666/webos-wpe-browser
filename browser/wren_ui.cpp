@@ -259,6 +259,13 @@ class TabCard : public wnk::ui::View {
             r.fill_rect({badge.x + 14, badge.cy() - 5, 10, 10}, ui.fade(kSecure), 5);
             r.draw_text(s, {badge.x + 30, baseline(r, s, badge)}, "SHOWN");
         }
+        if (info_.discarded && !active_) {
+            const TextStyle s = style(fonts().semibold, 18, ui.fade(kMuted));
+            const float w = r.measure_text(s, "SLEEPING") + 28;
+            const Rect badge{preview.x + 18, preview.y + 18, w, 42};
+            draw_glass(ui, badge, 21, Glass::Dark, false);
+            r.draw_text(s, {badge.x + 14, baseline(r, s, badge)}, "SLEEPING");
+        }
         const Rect mark{f.x + 27, f.bottom() - 30 - 51 - 6, 51, 51};
         if (!info_.url.empty()) draw_tile_mark(ui, mark, info_.url, info_.title, 22);
         const float x = info_.url.empty() ? f.x + 27 : mark.right() + 18, w = f.right() - 96 - x;
@@ -629,6 +636,11 @@ void TabChip::draw(Ui &ui) {
         draw_text_centered(ui, style(fonts().bold, d * 0.5f, ui.fade(kOnAccent)), mark, "+");
     } else {
         draw_tile_mark(ui, mark, info_.url, info_.title, d * 0.44f);
+    }
+    if (info_.discarded) {
+        // A sleeping tab (its view was discarded to save memory): its mark is dimmed.
+        r.fill_rect(mark.inset(-1), ui.fade(Color::hex(0x0E1117FF).with_alpha(0.62f)), d * 0.33f);
+        r.stroke_rect(mark.inset(-1), ui.fade(kWhite.with_alpha(0.22f)), 1.5f, d * 0.33f);
     }
     if (info_.loading) {
         const float a = 0.45f + 0.45f * std::sin(static_cast<float>(ui.now_ms()) / 180.0f);

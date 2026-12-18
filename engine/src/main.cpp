@@ -79,6 +79,8 @@ struct Tab {
     WebKitInputMethodContext *ime = nullptr;  // direct mode (owned by the web view)
     bool resize_pending = false;              // direct mode: resized while hidden, applied when shown
     bool ad_filtered = false;                 // the ad blocker's rule list is on the tab's content manager
+    uint32_t page_flags = 0;                  // WPE_TAB_UNSAVED_INPUT / WPE_TAB_TRANSFER, from the page script
+    int32_t scroll_y = 0;
 };
 
 struct Engine {
@@ -694,6 +696,38 @@ gboolean on_decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision, W
     return TRUE;
 }
 
+// SwiftTV: what discarding this tab's view would lose (common/wpe_ipc.h, WpeTabState).
+void send_tab_state(Tab &t)
+{
+    WpeTabState s { t.page_flags, t.scroll_y };
+    if (t.web_view && webkit_web_view_is_playing_audio(t.web_view))
+        s.flags |= WPE_TAB_AUDIBLE;
+    send_msg(WPE_ENGINE_TAB_STATE, t.id, &s, sizeof(s));
+}
+
+// "<flags> <scrollY>" from the page script (scroll_script.h): flags without the audible bit.
+void on_state_message(WebKitUserContentManager *, JSCValue *value, gpointer data)
+{
+    Tab *t = tab_by_id(GPOINTER_TO_UINT(data));
+    if (!t)
+        return;
+    gchar *text = jsc_value_to_string(value);
+    unsigned flags = 0;
+    int y = 0;
+    if (text && sscanf(text, "%u %d", &flags, &y) == 2) {
+        t->page_flags = flags & (WPE_TAB_UNSAVED_INPUT | WPE_TAB_TRANSFER);
+        t->scroll_y = y;
+        send_tab_state(*t);
+    }
+    g_free(text);
+}
+
+void on_playing_audio(WebKitWebView *view, GParamSpec *, gpointer)
+{
+    if (Tab *t = tab_by_id(tab_of_web_view(view)))
+        send_tab_state(*t);
+}
+
 void on_icon_message(WebKitUserContentManager *, JSCValue *value, gpointer data)
 {
     gchar *url = jsc_value_to_string(value);
@@ -941,6 +975,8 @@ void add_scroll_reporter(WebKitWebView *web_view, uint32_t id)
     g_signal_connect(ucm, "script-message-received::wpebScroll", G_CALLBACK(on_scroll_message), GUINT_TO_POINTER(id));
     if (webkit_user_content_manager_register_script_message_handler(ucm, "wpebIcon", kScrollWorld))
         g_signal_connect(ucm, "script-message-received::wpebIcon", G_CALLBACK(on_icon_message), GUINT_TO_POINTER(id));
+    if (webkit_user_content_manager_register_script_message_handler(ucm, "wpebState", kScrollWorld))
+        g_signal_connect(ucm, "script-message-received::wpebState", G_CALLBACK(on_state_message), GUINT_TO_POINTER(id));
     if (webkit_user_content_manager_register_script_message_handler(ucm, "wpebEdge", kScrollWorld))
         g_signal_connect(ucm, "script-message-received::wpebEdge", G_CALLBACK(on_edge_message), GUINT_TO_POINTER(id));
     WebKitUserScript *script = webkit_user_script_new_for_world(scroll_script().c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
@@ -1177,6 +1213,7 @@ void tab_open(uint32_t id, const std::string &uri, WebKitWebView *opener)
     g_signal_connect(web_view, "load-failed", G_CALLBACK(on_load_failed), nullptr);
     g_signal_connect(web_view, "load-failed-with-tls-errors", G_CALLBACK(on_tls_error), nullptr);
     g_signal_connect(web_view, "web-process-terminated", G_CALLBACK(on_web_process_terminated), nullptr);
+    g_signal_connect(web_view, "notify::is-playing-audio", G_CALLBACK(on_playing_audio), nullptr);
     g_signal_connect(web_view, "create", G_CALLBACK(on_create), nullptr);
     g_signal_connect(web_view, "close", G_CALLBACK(on_close), nullptr);
     g_signal_connect(web_view, "permission-request", G_CALLBACK(on_permission_request), nullptr);
@@ -1285,6 +1322,13 @@ void clear_data(const WpeClearData &c)
             | WEBKIT_WEBSITE_DATA_DOM_CACHE | WEBKIT_WEBSITE_DATA_HSTS_CACHE | WEBKIT_WEBSITE_DATA_OFFLINE_APPLICATION_CACHE;
     if (c.what & WPE_CLEAR_CACHE)
         types |= WEBKIT_WEBSITE_DATA_MEMORY_CACHE | WEBKIT_WEBSITE_DATA_DISK_CACHE;
+    if (c.what & WPE_CLEAR_MEMORY_CACHE) {
+        // Memory pressure (SwiftTV's tab policy): what can be dropped without the user noticing.
+        // (The WPE 2.0 API has no call to force a JavaScript garbage collection; WebKit's own memory pressure
+        // monitor does that by itself.)
+        types |= WEBKIT_WEBSITE_DATA_MEMORY_CACHE;
+        log_msg("memory pressure: dropping the in-memory cache");
+    }
     if (!types) {
         WpeDataCleared done { c.what, 1 };
         send_msg(WPE_ENGINE_DATA_CLEARED, 0, &done, sizeof(done));

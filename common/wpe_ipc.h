@@ -24,7 +24,7 @@
 
 #include <stdint.h>
 
-#define WPE_IPC_VERSION 12u
+#define WPE_IPC_VERSION 13u /* 13 (SwiftTV): WPE_ENGINE_TAB_STATE, WPE_CLEAR_MEMORY_CACHE */
 #define WPE_IPC_ENGINE_FD 3
 #define WPE_IPC_FRAME_SLOTS 3u
 #define WPE_IPC_MAX_TEXT 2048u   /* bytes including the terminating NUL */
@@ -88,12 +88,23 @@ typedef enum {
     WPE_ENGINE_ICON,          /* WpeText: the page's best icon URL (apple-touch-icon, else a PNG/SVG/WebP icon link;
                                  empty if it declares none). The UI downloads it itself (WPE has no favicon API). */
     WPE_ENGINE_NOTICE,        /* WpeFlag: value = WpeNoticeKind, something about the page the UI tells the user */
+    WPE_ENGINE_TAB_STATE,     /* WpeTabState: what discarding the tab's view would lose (sent on changes). SwiftTV's
+                                 tab policy never discards a view that plays media or holds unsaved input. */
 } WpeMsgType;
 
 typedef enum {
     WPE_NOTICE_BOT_CHECK = 1, /* the page is a bot check (Cloudflare's "cf-mitigated: challenge"); on a TV's CPU these
                                  take about a minute, so the UI says so rather than looking frozen */
 } WpeNoticeKind;
+
+/* WpeTabState.flags. Only whether such state exists is reported, never any content. */
+#define WPE_TAB_AUDIBLE 1u        /* the page is playing sound or video */
+#define WPE_TAB_UNSAVED_INPUT 2u  /* the user typed into a form field that still holds text */
+#define WPE_TAB_TRANSFER 4u       /* a file was chosen for upload */
+typedef struct {
+    uint32_t flags;   /* WPE_TAB_* */
+    int32_t scroll_y; /* the document's vertical scroll position, CSS px (to put a discarded page back there) */
+} WpeTabState;
 
 /* Tabs the engine opens itself (popups) get ids from here, so they never collide with the UI's. */
 #define WPE_ENGINE_TAB_ID_BASE 0x40000000u
@@ -190,6 +201,8 @@ typedef struct {
 /* What APP_CLEAR_DATA deletes (bit mask). */
 #define WPE_CLEAR_COOKIES_AND_SITE_DATA 1u  /* cookies, local/session storage, IndexedDB, service workers, HSTS */
 #define WPE_CLEAR_CACHE 2u                  /* memory and disk caches */
+#define WPE_CLEAR_MEMORY_CACHE 4u           /* SwiftTV, under memory pressure: the in-memory cache only; nothing on
+                                               disk, no site data. Not user-visible. */
 
 typedef struct {
     uint32_t what;     /* WPE_CLEAR_* bits */

@@ -25,6 +25,7 @@
 #include "profile.hpp"
 #include "screens.hpp"
 #include "storage.hpp"
+#include "tab_policy.hpp"
 #include "../engine/webos-backend/protocol.h"
 
 #include "wnk/app/app.hpp"
@@ -150,6 +151,11 @@ struct Tab {
     bool fullscreen = false;  // the page is in fullscreen (a video's fullscreen button): no chrome at all
     TabId opener = 0;    // the tab whose page opened this one (window.open), shown again when it closes itself
     double last_shown_ms = 0;
+    // SwiftTV (tab_policy.hpp): what discarding the view would lose, as the engine reports it.
+    bool audible = false, unsaved_input = false, transfer = false, pinned = false;
+    int32_t scroll_y = 0;          // the page's scroll position, kept for when a discarded tab comes back
+    int32_t restore_scroll_y = 0;  // set at discard: applied after the reload of restore_url
+    std::string restore_url;
     bool crashed = false;      // its web process died; reloaded when next shown
     double crashed_ms = -1e9;  // when (a second crash soon after an automatic reload is left to the user)
 };
@@ -584,6 +590,10 @@ class App : public wnk::app::Delegate {
         for (const auto &u : unknown_flags) WNK_LOGW(kCat, "unknown flag '%s' ignored", u.c_str());
         WNK_LOGI(kCat, "SwiftTV %s (%s base), flags: %s", kVersion, kBaseVersion, flags_.describe().c_str());
         engine_.set_send_queue(flags_.send_queue);
+        browser::TabPolicyConfig policy;
+        policy.adaptive = flags_.adaptive_tabs;
+        policy.upstream_limit = kMaxLiveTabs;
+        policy_ = std::make_unique<browser::TabPolicy>(policy, browser::read_mem_available);
         data_dir_ = data_dir(ctx);
         profile_.load(data_dir_ + "/profile");
         auto &ui = ctx.ui();
@@ -686,6 +696,8 @@ class App : public wnk::app::Delegate {
             }
             if (show == "zoom") show_menu(browser::wren::SidePanel::Section::Zoom);
         }
+        // SwiftTV: the memory budget for live views (at most one discard per look, see tab_policy.hpp).
+        if (engine_.running()) apply_policy(policy_->periodic(tab_views(), ctx.ui().now_ms()));
         keep_overlay_focus(ctx.ui());
         // A page field's text input (TV keyboard) ends when focus leaves the page (menu, Settings, toolbar): while a
         // view has text input, Back skips the overlays' handling and the kit treats keys as typing for that view, so
@@ -916,12 +928,14 @@ class App : public wnk::app::Delegate {
         using S = wnk::app::State;
         if (t.to == S::Suspended) {
             browser::MediaServer::set_foreground(false);
+            policy_->set_suspended(true, ctx_->ui().now_ms());
             engine_.set_visible(false);
             save_session();
             profile_.flush_now();  // the TV may close a backgrounded app without warning
         }
         if (t.to == S::Running) {
             browser::MediaServer::set_foreground(true);
+            policy_->set_suspended(false, ctx_->ui().now_ms());
             engine_.set_visible(true);
         }
     }
@@ -1047,7 +1061,7 @@ class App : public wnk::app::Delegate {
 
     std::vector<browser::TabInfo> tab_infos() const {
         std::vector<browser::TabInfo> infos;
-        for (const Tab &t : tabs_) infos.push_back({t.id, t.title, t.url, t.loading});
+        for (const Tab &t : tabs_) infos.push_back({t.id, t.title, t.url, t.loading, !t.live && !t.url.empty()});
         return infos;
     }
 
@@ -1092,25 +1106,53 @@ class App : public wnk::app::Delegate {
     }
 
     void open_in_engine(Tab &t, const std::string &url) {
-        // Discard the least recently shown background tabs first (they keep URL and title).
-        size_t live = static_cast<size_t>(std::count_if(tabs_.begin(), tabs_.end(), [](const Tab &x) { return x.live; }));
-        while (live >= kMaxLiveTabs) {
-            Tab *victim = nullptr;
-            for (Tab &x : tabs_) {
-                if (x.live && x.id != t.id && x.id != active_ &&
-                    (victim == nullptr || x.last_shown_ms < victim->last_shown_ms))
-                    victim = &x;
-            }
-            if (victim == nullptr) break;
-            WNK_LOGI(kCat, "discarding background tab %u (%s)", victim->id, victim->url.c_str());
-            engine_.tab_close(victim->id);
-            victim->live = false;
-            victim->loading = false;
-            --live;
-        }
+        // Make room within the live-view budget (tab_policy.hpp): the least recently shown background views that
+        // may be discarded go first (they keep URL, title and scroll position). With adaptive_tabs=0 this is
+        // upstream's rule: at most kMaxLiveTabs, anything but the shown tab may go.
+        apply_policy(policy_->before_open(tab_views(), t.id, ctx_->ui().now_ms()));
         engine_.tab_open(t.id, url);
         t.live = true;
         t.url = url;
+    }
+
+    std::vector<browser::TabView> tab_views() const {
+        std::vector<browser::TabView> views;
+        for (const Tab &t : tabs_) {
+            browser::TabView v;
+            v.id = t.id;
+            v.live = t.live;
+            v.active = t.id == active_;
+            v.audible = t.audible;
+            v.unsaved_input = t.unsaved_input;
+            v.transfer = t.transfer;
+            v.pinned = t.pinned;
+            v.opener = t.opener;
+            v.last_shown_ms = t.last_shown_ms;
+            views.push_back(v);
+        }
+        return views;
+    }
+
+    void apply_policy(const browser::TabPolicy::Decision &d) {
+        if (d.reclaim && engine_.running()) {
+            WNK_LOGI(kCat, "memory low (%llu MiB available): asking the engine to drop its in-memory caches",
+                     static_cast<unsigned long long>(policy_->last_available_mib()));
+            engine_.clear_data(WPE_CLEAR_MEMORY_CACHE, 0);
+        }
+        bool any = false;
+        for (TabId id : d.discard) {
+            Tab *victim = tab(id);
+            if (victim == nullptr || !victim->live || id == active_) continue;
+            WNK_LOGI(kCat, "discarding background tab %u (%s): %s", id, browser::host_of(victim->url).c_str(), d.why.c_str());
+            engine_.tab_close(id);
+            victim->live = false;
+            victim->loading = false;
+            victim->audible = victim->unsaved_input = victim->transfer = false;
+            victim->restore_scroll_y = victim->scroll_y;
+            victim->restore_url = victim->url;
+            any = true;
+        }
+        if (any) refresh_chrome();
     }
 
     void refresh_chrome() {
@@ -1184,6 +1226,13 @@ class App : public wnk::app::Delegate {
             Tab *t = tab(id);
             if (t == nullptr) return;
             if (e == WPE_LOAD_FINISHED) profile_.add_visit(t->title, t->url);
+            if (e == WPE_LOAD_FINISHED && t->restore_scroll_y > 0) {
+                // A discarded tab came back: put the page where it was, if it is still that page.
+                if (t->url == t->restore_url)
+                    engine_.run_js(id, "scrollTo(0, " + std::to_string(t->restore_scroll_y) + ")");
+                t->restore_scroll_y = 0;
+                t->restore_url.clear();
+            }
             const bool loading = e == WPE_LOAD_STARTED || e == WPE_LOAD_COMMITTED;
             if (loading != t->loading) {
                 t->loading = loading;
@@ -1193,6 +1242,14 @@ class App : public wnk::app::Delegate {
         };
         cb.tab_created = [this](TabId id, TabId opener) { add_page_tab(id, opener); };
         cb.tab_close = [this](TabId id) { close_page_tab(id); };
+        cb.tab_state = [this](TabId id, const WpeTabState &s) {
+            Tab *t = tab(id);
+            if (t == nullptr || !t->live) return;
+            t->audible = (s.flags & WPE_TAB_AUDIBLE) != 0;
+            t->unsaved_input = (s.flags & WPE_TAB_UNSAVED_INPUT) != 0;
+            t->transfer = (s.flags & WPE_TAB_TRANSFER) != 0;
+            t->scroll_y = s.scroll_y;
+        };
         cb.fullscreen = [this](TabId id, bool on) {
             Tab *t = tab(id);
             if (t == nullptr) return;
@@ -1252,7 +1309,8 @@ class App : public wnk::app::Delegate {
             if (kind == WPE_NOTICE_BOT_CHECK && id == active_)
                 ctx_->ui().toast("Security check by the site. On a TV this takes about a minute; please wait.", 8000);
         };
-        cb.data_cleared = [this](uint32_t, bool ok) {
+        cb.data_cleared = [this](uint32_t what, bool ok) {
+            if (what == WPE_CLEAR_MEMORY_CACHE) return;  // the tab policy's own request: nothing to tell the user
             ctx_->ui().toast(ok ? "Browsing data cleared" : "Some browsing data could not be cleared");
         };
         cb.present = [this](TabId id, const WpePresent &m) {
@@ -1412,6 +1470,7 @@ class App : public wnk::app::Delegate {
 
     browser::EngineClient engine_;
     browser::Flags flags_;
+    std::unique_ptr<browser::TabPolicy> policy_;
     browser::Profile profile_;
     wnk::app::Context *ctx_ = nullptr;
     wnk::ui::Navigator *nav_ = nullptr;

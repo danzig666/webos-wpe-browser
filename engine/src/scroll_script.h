@@ -18,6 +18,7 @@
 
 static const char *const kScrollScript = R"JS((function () {
     var CFG = (typeof SWIFT_CFG === 'object' && SWIFT_CFG) || {cache: false, raf: false, icons: false, debug: false};
+    // (CFG.test is set only by tools/swifttv/scroll-test, whose input events are synthetic.)
     var handlers = window.webkit.messageHandlers;
     // Whether the page is scrolled to its top, for the UI's toolbar (shown at the top, hidden once the page scrolls).
     // Pages that scroll an element instead of the document (web apps) count too: scroll events are caught on the way
@@ -251,6 +252,49 @@ static const char *const kScrollScript = R"JS((function () {
                 (CFG.cache ? (CFG.raf ? 'cache+raf' : 'cache') : 'upstream'));
             stats.keys = 0;
         }, 5000);
+    }
+
+    // ---- what discarding this page would lose -----------------------------------------------------------
+    // For SwiftTV's tab policy: whether the user typed into a field that still holds text, whether a file was
+    // chosen for upload, and where the page is scrolled to. Only "yes/no" and a number leave the page; no field
+    // content is read beyond its length. "<flags> <scrollY>", flags: 2 unsaved input, 4 upload.
+    if (handlers.wpebState) {
+        var typed = [], transfer = false, sentState = null, stateTimer = 0, dirtyTimer = 0;
+        var holdsText = function (el) {
+            if (!el.isConnected) return false;
+            if (el.isContentEditable) return (el.textContent || '').length > 0;
+            return typeof el.value === 'string' && el.value.length > 0;
+        };
+        var postState = function () {
+            stateTimer = 0;
+            typed = typed.filter(holdsText);
+            var msg = ((typed.length ? 2 : 0) | (transfer ? 4 : 0)) + ' ' + Math.round(window.scrollY || 0);
+            if (msg !== sentState) { sentState = msg; handlers.wpebState.postMessage(msg); }
+            // A page may empty its fields itself (a chat box after sending): look again while something is held.
+            if (typed.length && !dirtyTimer) dirtyTimer = setTimeout(function () { dirtyTimer = 0; postState(); }, 5000);
+        };
+        var stateSoon = function () { if (!stateTimer) stateTimer = setTimeout(postState, 500); };
+        addEventListener('input', function (ev) {
+            if (!ev.isTrusted && !CFG.test) return;  // typed by the user, not set by a script
+            var t = ev.composedPath ? ev.composedPath()[0] : ev.target;
+            if (!t || !(t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName))) return;
+            if (t.type === 'file') { transfer = !!(t.files && t.files.length); stateSoon(); return; }
+            if (/^(checkbox|radio|range|color|button|submit|reset|hidden)$/.test(t.type || '')) return;
+            if (typed.indexOf(t) < 0 && typed.length < 32) typed.push(t);
+            stateSoon();
+        }, {capture: true, passive: true});
+        addEventListener('change', function (ev) {
+            var t = ev.target;
+            if (t && t.tagName === 'INPUT' && t.type === 'file') { transfer = !!(t.files && t.files.length); stateSoon(); }
+        }, {capture: true, passive: true});
+        // A submitted form's text is no longer unsaved (the navigation that follows starts a new page anyway).
+        addEventListener('submit', function (ev) {
+            var form = ev.target;
+            typed = typed.filter(function (el) { return el.form !== form; });
+            stateSoon();
+        }, {capture: true, passive: true});
+        addEventListener('scroll', stateSoon, {capture: true, passive: true});
+        addEventListener('pageshow', function () { typed = []; transfer = false; sentState = null; stateSoon(); });
     }
 
     // ---- the page's icon ---------------------------------------------------------------------------------

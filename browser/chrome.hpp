@@ -66,6 +66,7 @@ struct TabInfo {
     uint32_t id = 0;
     std::string title, url;
     bool loading = false;
+    bool discarded = false;  // SwiftTV: only its address and title are kept; it reloads when shown
 };
 
 // The omnibox: security/search icon and the address TextField in a pill that lightens while focused.

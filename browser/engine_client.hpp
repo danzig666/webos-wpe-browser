@@ -44,6 +44,7 @@ struct EngineCallbacks {
     std::function<void(TabId, const WpePresent &)> present;  // how the page reaches the screen (direct mode)
     std::function<void(TabId, TabId opener)> tab_created;      // a page opened a window (the engine's tab id)
     std::function<void(TabId)> tab_close;                       // a page called window.close()
+    std::function<void(TabId, const WpeTabState &)> tab_state;  // SwiftTV: what a discard would lose (WPE_ENGINE_TAB_STATE)
     std::function<void(const std::string &why)> exited;  // the engine process went away
 };
 

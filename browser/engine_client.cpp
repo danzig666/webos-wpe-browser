@@ -576,6 +576,13 @@ void EngineClient::handle(const uint8_t *buf, size_t n, int fd) {
             cb_.notice(h.tab, static_cast<WpeNoticeKind>(f.value));
         }
         break;
+    case WPE_ENGINE_TAB_STATE:
+        if (len >= sizeof(WpeTabState) && cb_.tab_state) {
+            WpeTabState s;
+            std::memcpy(&s, p, sizeof(s));
+            cb_.tab_state(h.tab, s);
+        }
+        break;
     case WPE_ENGINE_IME:
         if (len >= sizeof(WpeIme) && cb_.ime) {
             WpeIme m;
