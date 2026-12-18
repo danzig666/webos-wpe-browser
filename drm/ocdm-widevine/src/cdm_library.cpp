@@ -1,6 +1,7 @@
 #include "cdm_library.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <dlfcn.h>
 #include <string>
 
@@ -28,6 +29,13 @@ bool CdmLibrary::load(std::string path)
 {
     if (loaded())
         return true;
+    // SwiftTV: Widevine is off by default. The TV's CDM is opened only when the UI asked for it (flag eme=1, which
+    // reaches the engine and its web processes as SWIFTTV_EME=1); otherwise nothing of it is loaded or called.
+    const char* eme = getenv("SWIFTTV_EME");
+    if (!eme || strcmp(eme, "1") != 0) {
+        error_ = "Widevine is disabled (SwiftTV default; the flag eme=1 enables it)";
+        return false;
+    }
     if (path.empty()) {
         const char* env = getenv("OCDM_WIDEVINE_CDM_PATH");
         path = env && *env ? env : "/usr/lib/libwidevine_ce_cdm_shared.so";

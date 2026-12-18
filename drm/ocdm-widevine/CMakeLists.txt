@@ -49,6 +49,10 @@ if (OCDM_WIDEVINE_TESTS)
     add_executable(ocdm_test tests/ocdm_test.cpp)
     target_link_libraries(ocdm_test PRIVATE ocdm_core)
     add_test(NAME ocdm_test COMMAND ocdm_test $<TARGET_FILE:fake_cdm>)
+    # SwiftTV: the CDM loads only with SWIFTTV_EME=1 (cdm_library.cpp); without it every load must fail.
+    set_tests_properties(ocdm_test PROPERTIES ENVIRONMENT "SWIFTTV_EME=1")
+    add_test(NAME ocdm_disabled_by_default COMMAND ocdm_test $<TARGET_FILE:fake_cdm>)
+    set_tests_properties(ocdm_disabled_by_default PROPERTIES WILL_FAIL TRUE)
 
     if (GST_FOUND)
         add_executable(gst_adapter_test tests/gst_adapter_test.cpp)
@@ -56,7 +60,9 @@ if (OCDM_WIDEVINE_TESTS)
         target_include_directories(gst_adapter_test PRIVATE include)
         add_test(NAME gst_adapter_test COMMAND gst_adapter_test $<TARGET_FILE:fake_cdm>)
 
-        # Runs on the TV only (real CDM, network); not registered with ctest.
+        set_tests_properties(gst_adapter_test PROPERTIES ENVIRONMENT "SWIFTTV_EME=1")
+
+        # Runs on the TV only (real CDM, network; needs SWIFTTV_EME=1); not registered with ctest.
         add_executable(tv_selftest tests/tv_selftest.cpp)
         target_link_libraries(tv_selftest PRIVATE ocdm PkgConfig::GST)
         target_include_directories(tv_selftest PRIVATE include)

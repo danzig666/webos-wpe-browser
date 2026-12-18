@@ -1356,6 +1356,7 @@ class App : public wnk::app::Delegate {
         l.app_id = ctx.launch().app_id;
         l.swift_env = {{"SWIFTTV_SCROLL_CACHE", flags_.scroll_cache ? "1" : "0"},
                        {"SWIFTTV_SCROLL_RAF", flags_.scroll_raf ? "1" : "0"},
+                       {"SWIFTTV_ICON_DEBOUNCE", flags_.dirty_chrome ? "1" : "0"},
                        {"SWIFTTV_EME", flags_.eme ? "1" : "0"}};
         l.data_dir = data_dir_ + "/webkit";
         l.cache_dir = l.data_dir + "/cache";
