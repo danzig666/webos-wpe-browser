@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Geometry check for the render modes (flag render=quality|balanced|performance) and for zoom: five targets (the
+     four corners and the centre), a text field at the bottom edge, and the page's own view of its size. Point at
+     each target and click: the page reports where the click landed relative to the target's centre (CSS px), so a
+     wrong input transform shows as an offset that grows towards one corner. The first line reports the CSS
+     viewport and devicePixelRatio: the viewport must be the same in every render mode, only the ratio changes. -->
+<html><head><meta charset="utf-8"><title>Corners</title>
+<style>html,body{margin:0;height:100%;font:22px sans-serif;background:#111;color:#eee}.t{position:fixed;width:120px;height:120px;border-radius:14px;background:#2a7;display:flex;align-items:center;justify-content:center;border:0;color:#fff;font:inherit}
+#tl{left:0;top:0}#tr{right:0;top:0}#bl{left:0;bottom:0}#br{right:0;bottom:0}#c{left:calc(50% - 60px);top:calc(50% - 60px)}
+#f{position:fixed;left:25%;width:50%;bottom:12px;font:inherit;padding:8px}#grid{position:fixed;inset:0;background:repeating-linear-gradient(90deg,transparent 0 1px,#333 1px 2px)}
+p{position:fixed;left:160px;top:20px;margin:0}</style></head>
+<body><div id="grid"></div><p id="info"></p>
+<button class="t" id="tl">TL</button><button class="t" id="tr">TR</button><button class="t" id="bl">BL</button><button class="t" id="br">BR</button><button class="t" id="c">C</button>
+<input id="f" placeholder="a field at the bottom edge (keyboard placement)">
+<script src="bench.js"></script><script>
+function size() { return 'css=' + innerWidth + 'x' + innerHeight + ' dpr=' + devicePixelRatio + ' screen=' + screen.width + 'x' + screen.height; }
+document.getElementById('info').textContent = size() + ' — 1 px vertical lines: they blur when the raster is scaled';
+addEventListener('click', function (e) {
+    var t = e.target.closest('.t');
+    if (!t) { bench.log('click miss x=' + Math.round(e.clientX) + ' y=' + Math.round(e.clientY)); return; }
+    var r = t.getBoundingClientRect();
+    bench.log('click target=' + t.id + ' dx=' + Math.round(e.clientX - (r.left + r.width / 2)) + ' dy=' + Math.round(e.clientY - (r.top + r.height / 2)));
+    t.style.background = '#a72';
+}, true);
+addEventListener('resize', function () { bench.log('resize ' + size()); });
+addEventListener('load', function () { bench.log(size()); bench.ready(); });
+</script></body></html>

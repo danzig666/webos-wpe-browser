@@ -1070,8 +1070,23 @@ class App : public wnk::app::Delegate {
         engine_.set_zoom(static_cast<uint32_t>(browser::kZoomLevels[static_cast<size_t>(profile_.settings.zoom)]));
         // Pages lay out at 2/3 of the screen (kRenderScale); 1/kRenderScale renders them at full resolution.
         // Direct presentation always does: the page surface is shown 1:1, not scaled to the page area.
-        const bool full = profile_.settings.sharp_text || screen_->page_->direct();
-        engine_.set_scale(full ? static_cast<uint32_t>(1000.0f / kRenderScale + 0.5f) : 1000u);
+        const bool direct = screen_->page_->direct();
+        const uint32_t full_scale = static_cast<uint32_t>(1000.0f / kRenderScale + 0.5f);  // 1500: 1920 px for a 1280 px page
+        uint32_t scale = profile_.settings.sharp_text || direct ? full_scale : 1000u;
+        // SwiftTV P6 (experimental, flag render=): with direct presentation, raster the page at a lower device
+        // scale and leave the enlargement to the TV's compositor. The CSS viewport, zoom and text size in CSS px
+        // stay as they are; only the number of pixels painted changes: quality 1.5 (1920x1080 for a full-screen
+        // page), balanced 1.25 (1600x900), performance 1.0 (1280x720). Whether the C3's compositor scales the
+        // smaller surface to the screen is NOT verified (upstream's comments disagree with each other on it):
+        // if it does not, the page shows smaller in the top-left corner, and `quality` (the default) is the way back.
+        if (direct && flags_.render == "balanced") scale = 1250u;
+        if (direct && flags_.render == "performance") scale = 1000u;
+        if (scale != engine_.scale())
+            WNK_LOGI(kCat, "render: %s, device scale %.2f, CSS viewport %ux%u, raster %ux%u, %s", flags_.render.c_str(),
+                     scale / 1000.0, screen_->page_->page_width(), screen_->page_->page_height(),
+                     screen_->page_->page_width() * scale / 1000, screen_->page_->page_height() * scale / 1000,
+                     direct ? "direct presentation" : "shm frames");
+        engine_.set_scale(scale);
     }
 
     void refresh_bookmarks() {}  // bookmarks show in the side panel, filled when it opens

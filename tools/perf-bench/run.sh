@@ -255,7 +255,7 @@ fi
 
 # ---- manual: fixtures a person drives with the remote ---------------------------------------------------------
 if has manual; then
-    for item in "elements:?n=6000:Hold DOWN for 10 seconds (nothing will scroll)" "elements:?n=6000&app=1:Hold DOWN for 10 seconds" \
+    for item in "corners::Click TL, TR, BL, BR and C with the pointer, then focus the field at the bottom" "elements:?n=6000:Hold DOWN for 10 seconds (nothing will scroll)" "elements:?n=6000&app=1:Hold DOWN for 10 seconds" \
                 "nested::Hold DOWN for 10 seconds, then UP for 10 seconds" "delayed-script:?tasks=20&ms=400&after=8000:Press keys and move the pointer while it says busy"; do
         IFS=: read -r name query hint <<< "$item"
         sh_tv "rm -f $tmp/report.txt"
